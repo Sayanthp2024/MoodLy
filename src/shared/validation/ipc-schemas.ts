@@ -1,0 +1,312 @@
+import { MAX_LYRICS_TEXT_BYTES } from '../constants/ipc-channels'
+import type { LyricsImportTextInput } from '../types/lyrics'
+import { MOOD_IDS, type MoodId } from '../types/mood'
+import type { PlaybackControlPayload } from '../types/track'
+import type { TypographyOverrides } from '../types/typography'
+import { PRESENTATION_MODES, type FloatingOverlayConfig, type PresentationMode } from '../types/window'
+import type { WindowAction } from '../types/ipc'
+
+const MOOD_SET = new Set<string>(MOOD_IDS)
+const MODE_SET = new Set<string>(PRESENTATION_MODES)
+const WINDOW_ACTIONS = new Set<string>(['minimize', 'toggle-maximize', 'close'])
+
+export class IpcValidationError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'IpcValidationError'
+  }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+
+function assertAllowedKeys(
+  obj: Record<string, unknown>,
+  allowed: readonly string[],
+  label: string
+): void {
+  const allowedSet = new Set(allowed)
+  for (const key of Object.keys(obj)) {
+    if (!allowedSet.has(key)) {
+      throw new IpcValidationError(`Unexpected field "${key}" in ${label}`)
+    }
+  }
+}
+
+function assertFiniteNumberInRange(
+  value: unknown,
+  min: number,
+  max: number,
+  fieldName: string
+): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new IpcValidationError(`Field "${fieldName}" must be a finite number`)
+  }
+  if (value < min || value > max) {
+    throw new IpcValidationError(`Field "${fieldName}" must be between ${min} and ${max}`)
+  }
+  return value
+}
+
+export function validateMoodId(value: unknown): MoodId {
+  if (typeof value !== 'string' || !MOOD_SET.has(value)) {
+    throw new IpcValidationError(`Invalid mood identifier: ${String(value)}`)
+  }
+  return value as MoodId
+}
+
+export function validateNullableMoodId(value: unknown): MoodId | null {
+  if (value === null) {
+    return null
+  }
+  return validateMoodId(value)
+}
+
+export function validatePresentationMode(value: unknown): PresentationMode {
+  if (typeof value !== 'string' || !MODE_SET.has(value)) {
+    throw new IpcValidationError(`Invalid presentation mode: ${String(value)}`)
+  }
+  return value as PresentationMode
+}
+
+export function validateWindowAction(value: unknown): WindowAction {
+  if (typeof value !== 'string' || !WINDOW_ACTIONS.has(value)) {
+    throw new IpcValidationError(`Invalid window action: ${String(value)}`)
+  }
+  return value as WindowAction
+}
+
+export function validateBoolean(value: unknown, fieldName: string): boolean {
+  if (typeof value !== 'boolean') {
+    throw new IpcValidationError(`Field "${fieldName}" must be a boolean`)
+  }
+  return value
+}
+
+export function validateTrackId(value: unknown): string {
+  if (typeof value !== 'string') {
+    throw new IpcValidationError('Track ID must be a string')
+  }
+  const trimmed = value.trim()
+  if (trimmed.length === 0 || trimmed.length > 180) {
+    throw new IpcValidationError('Track ID length must be between 1 and 180 characters')
+  }
+  if (/[\x00-\x1f\x7f]/.test(trimmed)) {
+    throw new IpcValidationError('Track ID contains disallowed control characters')
+  }
+  return trimmed
+}
+
+export function validateTypographyPatch(value: unknown): Partial<TypographyOverrides> {
+  if (!isPlainObject(value)) {
+    throw new IpcValidationError('Typography patch must be a plain object')
+  }
+  assertAllowedKeys(
+    value,
+    ['weight', 'trackingOffsetEm', 'scale', 'useExperimentalFace', 'italic'],
+    'TypographyPatch'
+  )
+
+  let weight: number | null | undefined
+  let trackingOffsetEm: number | undefined
+  let scale: number | undefined
+  let useExperimentalFace: boolean | undefined
+  let italic: boolean | undefined
+
+  if ('weight' in value) {
+    if (value['weight'] === null) {
+      weight = null
+    } else {
+      weight = Math.round(assertFiniteNumberInRange(value['weight'], 100, 900, 'weight'))
+    }
+  }
+  if ('trackingOffsetEm' in value) {
+    trackingOffsetEm = assertFiniteNumberInRange(
+      value['trackingOffsetEm'],
+      -0.08,
+      0.24,
+      'trackingOffsetEm'
+    )
+  }
+  if ('scale' in value) {
+    scale = assertFiniteNumberInRange(value['scale'], 0.75, 1.35, 'scale')
+  }
+  if ('useExperimentalFace' in value) {
+    useExperimentalFace = validateBoolean(value['useExperimentalFace'], 'useExperimentalFace')
+  }
+  if ('italic' in value) {
+    italic = validateBoolean(value['italic'], 'italic')
+  }
+
+  return {
+    ...(weight !== undefined ? { weight } : {}),
+    ...(trackingOffsetEm !== undefined ? { trackingOffsetEm } : {}),
+    ...(scale !== undefined ? { scale } : {}),
+    ...(useExperimentalFace !== undefined ? { useExperimentalFace } : {}),
+    ...(italic !== undefined ? { italic } : {})
+  }
+}
+
+export function validateFloatingConfigPatch(value: unknown): Partial<FloatingOverlayConfig> {
+  if (!isPlainObject(value)) {
+    throw new IpcValidationError('Floating config patch must be a plain object')
+  }
+  assertAllowedKeys(
+    value,
+    ['visible', 'opacity', 'clickThrough', 'alwaysOnTop', 'scale'],
+    'FloatingConfigPatch'
+  )
+
+  let visible: boolean | undefined
+  let opacity: number | undefined
+  let clickThrough: boolean | undefined
+  let alwaysOnTop: boolean | undefined
+  let scale: number | undefined
+
+  if ('visible' in value) {
+    visible = validateBoolean(value['visible'], 'visible')
+  }
+  if ('opacity' in value) {
+    opacity = assertFiniteNumberInRange(value['opacity'], 0.25, 1, 'opacity')
+  }
+  if ('clickThrough' in value) {
+    clickThrough = validateBoolean(value['clickThrough'], 'clickThrough')
+  }
+  if ('alwaysOnTop' in value) {
+    alwaysOnTop = validateBoolean(value['alwaysOnTop'], 'alwaysOnTop')
+  }
+  if ('scale' in value) {
+    scale = assertFiniteNumberInRange(value['scale'], 0.7, 1.5, 'scale')
+  }
+
+  return {
+    ...(visible !== undefined ? { visible } : {}),
+    ...(opacity !== undefined ? { opacity } : {}),
+    ...(clickThrough !== undefined ? { clickThrough } : {}),
+    ...(alwaysOnTop !== undefined ? { alwaysOnTop } : {}),
+    ...(scale !== undefined ? { scale } : {})
+  }
+}
+
+export function validateSetModeOpenPayload(value: unknown): {
+  mode: PresentationMode
+  open: boolean
+} {
+  if (!isPlainObject(value)) {
+    throw new IpcValidationError('Mode open payload must be a plain object')
+  }
+  assertAllowedKeys(value, ['mode', 'open'], 'SetModeOpenPayload')
+  return {
+    mode: validatePresentationMode(value['mode']),
+    open: validateBoolean(value['open'], 'open')
+  }
+}
+
+export function validateWindowActionPayload(value: unknown): {
+  mode: PresentationMode
+  action: WindowAction
+} {
+  if (!isPlainObject(value)) {
+    throw new IpcValidationError('Window action payload must be a plain object')
+  }
+  assertAllowedKeys(value, ['mode', 'action'], 'WindowActionPayload')
+  return {
+    mode: validatePresentationMode(value['mode']),
+    action: validateWindowAction(value['action'])
+  }
+}
+
+export function validateLyricsImportText(value: unknown): LyricsImportTextInput {
+  if (!isPlainObject(value)) {
+    throw new IpcValidationError('Lyrics import payload must be a plain object')
+  }
+  assertAllowedKeys(value, ['content', 'title', 'artist', 'source'], 'LyricsImportTextInput')
+
+  const rawContent = value['content']
+  if (typeof rawContent !== 'string') {
+    throw new IpcValidationError('Field "content" must be a string')
+  }
+  if (rawContent.trim().length === 0) {
+    throw new IpcValidationError('Lyrics content cannot be empty')
+  }
+  if (new TextEncoder().encode(rawContent).byteLength > MAX_LYRICS_TEXT_BYTES) {
+    throw new IpcValidationError(`Lyrics content exceeds ${MAX_LYRICS_TEXT_BYTES} byte limit`)
+  }
+
+  const optionalString = (raw: unknown, field: string): string | null | undefined => {
+    if (raw === undefined) {
+      return undefined
+    }
+    if (raw === null) {
+      return null
+    }
+    if (typeof raw !== 'string') {
+      throw new IpcValidationError(`Field "${field}" must be a string or null`)
+    }
+    const trimmed = raw.trim()
+    if (trimmed.length > 200) {
+      throw new IpcValidationError(`Field "${field}" exceeds 200 character limit`)
+    }
+    return trimmed.length > 0 ? trimmed : null
+  }
+
+  const title = optionalString(value['title'], 'title')
+  const artist = optionalString(value['artist'], 'artist')
+
+  let source: 'imported' | 'local-file' | undefined
+  if ('source' in value && value['source'] !== undefined) {
+    if (value['source'] !== 'imported' && value['source'] !== 'local-file') {
+      throw new IpcValidationError('Field "source" must be "imported" or "local-file"')
+    }
+    source = value['source']
+  }
+
+  return {
+    content: rawContent,
+    ...(title !== undefined ? { title } : {}),
+    ...(artist !== undefined ? { artist } : {}),
+    ...(source !== undefined ? { source } : {})
+  }
+}
+
+export function validateLyricsOffsetPayload(value: unknown): {
+  trackId: string
+  offsetMs: number
+} {
+  if (!isPlainObject(value)) {
+    throw new IpcValidationError('Lyrics offset payload must be a plain object')
+  }
+  assertAllowedKeys(value, ['trackId', 'offsetMs'], 'LyricsOffsetPayload')
+  return {
+    trackId: validateTrackId(value['trackId']),
+    offsetMs: Math.round(assertFiniteNumberInRange(value['offsetMs'], -30000, 30000, 'offsetMs'))
+  }
+}
+
+export function validatePlaybackControlPayload(value: unknown): PlaybackControlPayload {
+  if (!isPlainObject(value)) {
+    throw new IpcValidationError('Playback control payload must be a plain object')
+  }
+  assertAllowedKeys(value, ['action', 'positionMs'], 'PlaybackControlPayload')
+
+  const action = value['action']
+  if (action === 'play' || action === 'pause' || action === 'reset') {
+    if ('positionMs' in value && value['positionMs'] !== undefined) {
+      throw new IpcValidationError(`Field "positionMs" is not allowed for action "${action}"`)
+    }
+    return { action }
+  }
+  if (action === 'seek') {
+    const positionMs = Math.round(
+      assertFiniteNumberInRange(value['positionMs'], 0, 86_400_000, 'positionMs')
+    )
+    return { action: 'seek', positionMs }
+  }
+
+  throw new IpcValidationError(`Invalid playback action: ${String(action)}`)
+}

@@ -1,0 +1,150 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --mood-bg: #090708;
+  --mood-surface: #120c0f;
+  --mood-ink: #f4eae6;
+  --mood-muted: #a38b8e;
+  --mood-accent: #c94b5e;
+  --mood-atmo-core: rgba(155, 38, 56, 0.24);
+  --mood-atmo-edge: rgba(18, 8, 12, 0);
+  --mood-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --mood-duration: 900ms;
+  --font-wordmark: 'Syne Variable', Georgia, serif;
+  --font-mono-ui: 'Cascadia Mono', 'JetBrains Mono', 'Consolas', monospace;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background: transparent;
+}
+
+html[data-mode='player'],
+html[data-mode='wallpaper'] {
+  background-color: var(--mood-bg);
+  transition: background-color var(--mood-duration) var(--mood-ease);
+}
+
+html[data-mode='floating'],
+html[data-mode='floating'] body,
+html[data-mode='floating'] #root {
+  background: transparent !important;
+}
+
+.font-wordmark {
+  font-family: var(--font-wordmark);
+}
+
+.font-mono-ui {
+  font-family: var(--font-mono-ui);
+}
+
+.app-drag {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Subtle procedural SVG film grain — zero external assets, zero flat digital plastic feel. */
+.moodly-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 200px 200px;
+}
+
+@keyframes moodly-breath {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(0, -1.5%, 0) scale(1.06);
+  }
+}
+
+.moodly-atmosphere-core {
+  animation: moodly-breath 11s ease-in-out infinite;
+}
+
+@keyframes moodly-line-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.moodly-stage-enter {
+  animation: moodly-line-enter var(--mood-duration) var(--mood-ease) both;
+}
+
+@keyframes moodly-echo-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 0.74;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.moodly-echo-enter {
+  animation: moodly-echo-enter calc(var(--mood-duration) * 1.15) var(--mood-ease) 100ms both;
+}
+
+/* Custom hairline range input for the editorial Typography strip */
+.moodly-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 68px;
+  height: 16px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.moodly-slider::-webkit-slider-runnable-track {
+  width: 100%;
+  height: 1px;
+  background: color-mix(in srgb, var(--mood-ink) 28%, transparent);
+}
+
+.moodly-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 9px;
+  height: 9px;
+  margin-top: -4px;
+  border-radius: 9999px;
+  background: var(--mood-accent);
+  border: 1px solid var(--mood-bg);
+  transition: transform 160ms ease;
+}
+
+.moodly-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.25);
+}
+
+.floating-lyric-shadow {
+  text-shadow:
+    0 2px 18px rgba(0, 0, 0, 0.78),
+    0 1px 4px rgba(0, 0, 0, 0.92),
+    0 0 36px rgba(0, 0, 0, 0.5);
+}

@@ -1,0 +1,578 @@
+import { useEffect, useState, type CSSProperties } from 'react'
+import { formatTimestampMs, MOOD_LIST, MOOD_PROFILES, type MoodId } from '@shared/index'
+import { LyricsTray } from '../../components/LyricsTray'
+import { StageAtmosphere } from '../../components/StageAtmosphere'
+import { useSyncedLyrics } from '../../lyrics'
+import { useMoodlyStore } from '../../store/useMoodlyStore'
+import { computeTypographyStyle, moodToCssVariables } from '../../typography'
+
+type OpenTray = 'none' | 'typography' | 'lyrics'
+
+function CaptionButton({
+  label,
+  onClick,
+  danger = false,
+  children
+}: {
+  readonly label: string
+  readonly onClick: () => void
+  readonly danger?: boolean
+  readonly children: React.ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      className={`app-no-drag flex h-8 w-10 items-center justify-center transition-colors duration-150 ${
+        danger
+          ? 'text-[var(--mood-muted)] hover:bg-[#b4232d]/85 hover:text-white'
+          : 'text-[var(--mood-muted)] hover:bg-white/[0.06] hover:text-[var(--mood-ink)]'
+      }`}
+    >
+      {children}
+    </button>
+  )
+}
+
+export function PlayerMode() {
+  const [openTray, setOpenTray] = useState<OpenTray>('none')
+  const shared = useMoodlyStore((s) => s.shared)
+  const appInfo = useMoodlyStore((s) => s.appInfo)
+  const ipcError = useMoodlyStore((s) => s.ipcError)
+  const setManualMood = useMoodlyStore((s) => s.setManualMood)
+  const updateTypography = useMoodlyStore((s) => s.updateTypography)
+  const resetTypography = useMoodlyStore((s) => s.resetTypography)
+  const updateFloatingConfig = useMoodlyStore((s) => s.updateFloatingConfig)
+  const setPresentationModeOpen = useMoodlyStore((s) => s.setPresentationModeOpen)
+  const performWindowAction = useMoodlyStore((s) => s.performWindowAction)
+  const setLyricsOffset = useMoodlyStore((s) => s.setLyricsOffset)
+  const controlPlayback = useMoodlyStore((s) => s.controlPlayback)
+
+  const { document: activeLyrics, positionMs, frame, isPlaying } = useSyncedLyrics()
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.code !== 'Space') {
+        return
+      }
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return
+      }
+      if (activeLyrics?.format === 'lrc') {
+        event.preventDefault()
+        void controlPlayback({ action: isPlaying ? 'pause' : 'play' })
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [activeLyrics, isPlaying, controlPlayback])
+
+  const activeMoodId: MoodId = shared.mood.moodId
+  const profile = MOOD_PROFILES[activeMoodId]
+  const typeStyle = computeTypographyStyle(activeMoodId, shared.typography, 'steady')
+  const echoStyle = computeTypographyStyle(activeMoodId, shared.typography, 'whisper')
+  const rootVars = moodToCssVariables(activeMoodId) as CSSProperties
+
+  const leadInlineStyle: CSSProperties = {
+    fontFamily: typeStyle.cssFontFamily,
+    fontWeight: typeStyle.fontWeight,
+    fontStyle: typeStyle.fontStyle,
+    fontVariationSettings: typeStyle.fontVariationSettings,
+    letterSpacing: `${typeStyle.letterSpacingEm}em`,
+    lineHeight: typeStyle.lineHeight,
+    textTransform: typeStyle.textTransform,
+    fontSize: `calc(clamp(2.8rem, 7.6vw, 6.8rem) * ${typeStyle.scale})`,
+    color: 'var(--mood-ink)',
+    transition:
+      'font-size 360ms var(--mood-ease), letter-spacing 360ms var(--mood-ease), color 700ms var(--mood-ease)'
+  }
+
+  const echoInlineStyle: CSSProperties = {
+    fontFamily: echoStyle.cssFontFamily,
+    fontWeight: Math.max(300, echoStyle.fontWeight - (echoStyle.supportsVariableWeight ? 100 : 0)),
+    fontStyle: echoStyle.supportsItalic ? 'italic' : 'normal',
+    fontVariationSettings: echoStyle.supportsVariableWeight
+      ? `'wght' ${Math.max(echoStyle.weightRange[0], echoStyle.fontWeight - 100)}`
+      : echoStyle.fontVariationSettings,
+    letterSpacing: `${echoStyle.letterSpacingEm}em`,
+    lineHeight: 1.08,
+    textTransform: 'none',
+    fontSize: `calc(clamp(1.15rem, 2.3vw, 2.1rem) * ${Math.min(1.15, typeStyle.scale)})`,
+    color: 'var(--mood-muted)'
+  }
+
+  const [minW, maxW] = typeStyle.weightRange
+  const unlockShortcut = appInfo?.unlockShortcut.replace('CommandOrControl', 'Ctrl') ?? 'Ctrl+Shift+M'
+  const isLrcActive = activeLyrics?.format === 'lrc'
+  const isPlainActive = activeLyrics?.format === 'plain'
+  const totalDurationMs = shared.playback.durationMs || activeLyrics?.durationMs || 0
+
+  return (
+    <div
+      style={rootVars}
+      className="relative flex h-full w-full flex-col overflow-hidden bg-[var(--mood-bg)] text-[var(--mood-ink)] transition-colors duration-700"
+    >
+      <StageAtmosphere variant="player" />
+
+      {/* Ultra-minimal frameless drag chrome */}
+      <header className="app-drag relative z-20 flex h-12 shrink-0 items-center justify-between border-b border-white/[0.07] pl-6 pr-2">
+        <div className="flex items-baseline gap-4">
+          <span className="font-wordmark text-[15px] font-extrabold tracking-[0.14em] text-[var(--mood-ink)]">
+            MOODLY
+          </span>
+          <span className="font-mono-ui text-[10px] tracking-[0.2em] text-[var(--mood-muted)]">
+            STAGE 02 · LYRICS
+          </span>
+        </div>
+
+        <nav className="app-no-drag flex items-center gap-6 pr-4" aria-label="Presentation modes">
+          <span className="font-mono-ui border-b border-[var(--mood-accent)] pb-0.5 text-[10px] tracking-[0.2em] text-[var(--mood-ink)]">
+            PLAYER
+          </span>
+          <button
+            type="button"
+            onClick={() => void setPresentationModeOpen('floating', !shared.windows.floatingOpen)}
+            className={`font-mono-ui cursor-pointer border-b pb-0.5 text-[10px] tracking-[0.2em] transition-colors ${
+              shared.windows.floatingOpen
+                ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+            }`}
+          >
+            {shared.windows.floatingOpen ? 'FLOATING · ON' : 'FLOATING'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void setPresentationModeOpen('wallpaper', !shared.windows.wallpaperOpen)}
+            className={`font-mono-ui cursor-pointer border-b pb-0.5 text-[10px] tracking-[0.2em] transition-colors ${
+              shared.windows.wallpaperOpen
+                ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+            }`}
+          >
+            {shared.windows.wallpaperOpen ? 'WALLPAPER · ON' : 'WALLPAPER'}
+          </button>
+        </nav>
+
+        <div className="flex items-center">
+          <CaptionButton
+            label="Minimize window"
+            onClick={() => void performWindowAction('player', 'minimize')}
+          >
+            <svg width="10" height="1" viewBox="0 0 10 1" fill="currentColor" aria-hidden="true">
+              <rect width="10" height="1" />
+            </svg>
+          </CaptionButton>
+          <CaptionButton
+            label={shared.windows.playerMaximized ? 'Restore window' : 'Maximize window'}
+            onClick={() => void performWindowAction('player', 'toggle-maximize')}
+          >
+            {shared.windows.playerMaximized ? (
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1" aria-hidden="true">
+                <rect x="0.5" y="2.5" width="7" height="7" />
+                <path d="M2.5 2.5V0.5H9.5V7.5H7.5" />
+              </svg>
+            ) : (
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1" aria-hidden="true">
+                <rect x="0.5" y="0.5" width="9" height="9" />
+              </svg>
+            )}
+          </CaptionButton>
+          <CaptionButton
+            label="Close MOODLY"
+            danger
+            onClick={() => void performWindowAction('player', 'close')}
+          >
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.1" aria-hidden="true">
+              <path d="M1 1L9 9M9 1L1 9" />
+            </svg>
+          </CaptionButton>
+        </div>
+      </header>
+
+      {/* Center cinematic typographic stage */}
+      <main className="relative z-10 flex min-h-0 flex-1 flex-col justify-between px-10 pb-6 pt-7 md:px-16">
+        <div className="flex items-center justify-between gap-4">
+          <div className="font-mono-ui flex min-w-0 items-center gap-3 text-[10px] tracking-[0.22em] text-[var(--mood-muted)]">
+            <span className="text-[var(--mood-accent)]">{profile.index} / 06</span>
+            <span>·</span>
+            <span>{profile.label.toUpperCase()}</span>
+            <span>·</span>
+            <span className="truncate">
+              {activeLyrics
+                ? `${activeLyrics.title ?? 'UNTITLED'}${activeLyrics.artist ? ` — ${activeLyrics.artist}` : ''}`.toUpperCase()
+                : profile.motion.name.toUpperCase()}
+            </span>
+          </div>
+
+          <div className="font-mono-ui shrink-0 text-[10px] tracking-[0.2em] text-[var(--mood-muted)]">
+            {isLrcActive
+              ? 'LRC PREVIEW CLOCK'
+              : isPlainActive
+                ? 'PLAIN TEXT · UNSYNCED'
+                : shared.mood.source.toUpperCase()}
+            {shared.floating.clickThrough && shared.windows.floatingOpen ? (
+              <span className="ml-4 text-[var(--mood-accent)]">
+                OVERLAY LOCKED ({unlockShortcut})
+              </span>
+            ) : null}
+          </div>
+        </div>
+
+        {isLrcActive ? (
+          <section className="flex max-w-[92vw] flex-col items-start justify-center py-4" aria-live="polite">
+            {frame.previousLine ? (
+              <p
+                className="mb-3 max-w-[44ch] text-[clamp(1rem,1.8vw,1.45rem)] text-[var(--mood-muted)]/55 transition-opacity duration-500"
+                style={{ fontFamily: typeStyle.cssFontFamily }}
+              >
+                {frame.previousLine.text}
+              </p>
+            ) : null}
+
+            {frame.activeLine ? (
+              <h1
+                key={frame.activeLine.id}
+                className="moodly-stage-enter m-0 text-balance"
+                style={leadInlineStyle}
+              >
+                {frame.activeLine.text}
+              </h1>
+            ) : (
+              <div className="flex items-center gap-5 py-4">
+                <span className="h-px w-16 bg-[var(--mood-accent)]" aria-hidden="true" />
+                <span className="font-mono-ui text-[11px] tracking-[0.26em] text-[var(--mood-muted)]">
+                  {frame.isBeforeStart ? 'INTRO' : frame.isInstrumentalBreak ? 'INSTRUMENTAL' : 'FIN'}
+                </span>
+              </div>
+            )}
+
+            <div className="mt-5 h-px w-48 overflow-hidden bg-white/[0.1]" aria-hidden="true">
+              <div
+                className="h-full bg-[var(--mood-accent)] transition-[width] duration-75"
+                style={{ width: `${Math.round(frame.lineProgress * 100)}%` }}
+              />
+            </div>
+
+            {frame.nextLine ? (
+              <p className="moodly-echo-enter mt-5 max-w-[40ch]" style={echoInlineStyle}>
+                {frame.nextLine.text}
+              </p>
+            ) : null}
+          </section>
+        ) : isPlainActive && activeLyrics ? (
+          <section
+            className="my-4 min-h-0 flex-1 overflow-y-auto pr-4"
+            aria-label="Plain text lyrics"
+          >
+            <div className="flex max-w-[42ch] flex-col gap-4 py-2">
+              {activeLyrics.lines.map((line) => (
+                <p
+                  key={line.id}
+                  className="m-0 text-balance"
+                  style={{
+                    fontFamily: typeStyle.cssFontFamily,
+                    fontWeight: typeStyle.fontWeight,
+                    fontStyle: typeStyle.fontStyle,
+                    fontVariationSettings: typeStyle.fontVariationSettings,
+                    letterSpacing: `${typeStyle.letterSpacingEm}em`,
+                    lineHeight: Math.max(1.18, typeStyle.lineHeight),
+                    fontSize: `calc(clamp(1.6rem, 3.2vw, 2.7rem) * ${Math.min(1.1, typeStyle.scale)})`,
+                    color: 'var(--mood-ink)'
+                  }}
+                >
+                  {line.text}
+                </p>
+              ))}
+            </div>
+          </section>
+        ) : (
+          <section
+            key={`${activeMoodId}-${typeStyle.isExperimentalOverride ? 'syne' : 'mood'}`}
+            className="flex max-w-[92vw] flex-col items-start justify-center py-6"
+            aria-live="polite"
+          >
+            <h1 className="moodly-stage-enter m-0 text-balance" style={leadInlineStyle}>
+              {profile.specimen.leadLine}
+            </h1>
+            <p className="moodly-echo-enter mt-5 max-w-[38ch]" style={echoInlineStyle}>
+              {profile.specimen.echoLine}
+            </p>
+          </section>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <span className="h-px w-8 bg-[var(--mood-accent)]" aria-hidden="true" />
+            <span className="font-mono-ui text-[10px] tracking-[0.18em] text-[var(--mood-muted)]">
+              {activeLyrics
+                ? `${activeLyrics.format.toUpperCase()} · ${activeLyrics.lines.length} LINES${
+                    activeLyrics.attribution ? ` · BY ${activeLyrics.attribution.toUpperCase()}` : ''
+                  }`
+                : typeStyle.isExperimentalOverride
+                  ? `EXPERIMENTAL OVERRIDE · SYNE VARIABLE · ${typeStyle.fontWeight}`
+                  : `SPECIMEN · ${typeStyle.fontFamilyName.toUpperCase()} · ${typeStyle.fontWeight}`}
+            </span>
+          </div>
+
+          {ipcError ? (
+            <span className="font-mono-ui text-[10px] tracking-[0.16em] text-[#e0525e]">
+              {ipcError}
+            </span>
+          ) : (
+            <span className="font-mono-ui text-[10px] tracking-[0.18em] text-[var(--mood-muted)]/75">
+              {shared.persistenceReady ? 'SQLITE READY' : 'NO DB'} · AUDIO &amp; SPOTIFY: STAGE 03–04
+            </span>
+          )}
+        </div>
+      </main>
+
+      {/* Hairline LRC Preview Clock transport (only shown when synchronized LRC is loaded) */}
+      {isLrcActive && activeLyrics ? (
+        <section
+          aria-label="LRC preview playback clock"
+          className="relative z-20 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-white/[0.07] bg-black/20 px-10 py-2.5 md:px-16"
+        >
+          <button
+            type="button"
+            onClick={() => void controlPlayback({ action: isPlaying ? 'pause' : 'play' })}
+            className="font-mono-ui cursor-pointer border-b border-[var(--mood-accent)] pb-0.5 text-[10px] tracking-[0.2em] text-[var(--mood-ink)]"
+          >
+            {isPlaying ? 'PAUSE' : 'PLAY'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void controlPlayback({ action: 'reset' })}
+            className="font-mono-ui cursor-pointer text-[10px] tracking-[0.18em] text-[var(--mood-muted)] hover:text-[var(--mood-ink)]"
+          >
+            RESET
+          </button>
+
+          <span className="font-mono-ui text-[10px] tabular-nums tracking-[0.14em] text-[var(--mood-muted)]">
+            {formatTimestampMs(positionMs)}
+          </span>
+
+          <input
+            type="range"
+            aria-label="Seek lyrics position"
+            min={0}
+            max={Math.max(1000, totalDurationMs)}
+            step={100}
+            value={Math.min(positionMs, Math.max(1000, totalDurationMs))}
+            onChange={(e) =>
+              void controlPlayback({ action: 'seek', positionMs: Number(e.target.value) })
+            }
+            className="moodly-slider flex-1"
+            style={{ width: 'auto', minWidth: '140px' }}
+          />
+
+          <span className="font-mono-ui text-[10px] tabular-nums tracking-[0.14em] text-[var(--mood-muted)]">
+            {formatTimestampMs(totalDurationMs)}
+          </span>
+
+          <div className="font-mono-ui ml-2 flex items-center gap-2 text-[10px] tracking-[0.14em] text-[var(--mood-muted)]">
+            <button
+              type="button"
+              onClick={() => void setLyricsOffset(activeLyrics.trackId, activeLyrics.offsetMs - 250)}
+              className="cursor-pointer px-1 hover:text-[var(--mood-ink)]"
+              aria-label="Delay lyrics by 250ms"
+            >
+              −
+            </button>
+            <span className="tabular-nums">
+              OFFSET {activeLyrics.offsetMs >= 0 ? '+' : ''}
+              {activeLyrics.offsetMs}MS
+            </span>
+            <button
+              type="button"
+              onClick={() => void setLyricsOffset(activeLyrics.trackId, activeLyrics.offsetMs + 250)}
+              className="cursor-pointer px-1 hover:text-[var(--mood-ink)]"
+              aria-label="Advance lyrics by 250ms"
+            >
+              +
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {/* Mutually exclusive editorial trays */}
+      {openTray === 'lyrics' ? <LyricsTray onClose={() => setOpenTray('none')} /> : null}
+
+      {openTray === 'typography' ? (
+        <section
+          aria-label="Typography and overlay controls"
+          className="relative z-20 flex flex-wrap items-center gap-x-5 gap-y-2.5 border-t border-white/[0.08] bg-[var(--mood-surface)]/92 px-10 py-3 md:px-16"
+        >
+          <label className="font-mono-ui flex shrink-0 items-center gap-2.5 whitespace-nowrap text-[10px] tracking-[0.14em] text-[var(--mood-muted)]">
+            <span>SCALE {shared.typography.scale.toFixed(2)}</span>
+            <input
+              type="range"
+              min={0.75}
+              max={1.35}
+              step={0.01}
+              value={shared.typography.scale}
+              onChange={(e) => void updateTypography({ scale: Number(e.target.value) })}
+              className="moodly-slider"
+            />
+          </label>
+
+          <label className="font-mono-ui flex shrink-0 items-center gap-2.5 whitespace-nowrap text-[10px] tracking-[0.14em] text-[var(--mood-muted)]">
+            <span>
+              TRACK {shared.typography.trackingOffsetEm >= 0 ? '+' : ''}
+              {shared.typography.trackingOffsetEm.toFixed(3)}
+            </span>
+            <input
+              type="range"
+              min={-0.06}
+              max={0.18}
+              step={0.005}
+              value={shared.typography.trackingOffsetEm}
+              onChange={(e) => void updateTypography({ trackingOffsetEm: Number(e.target.value) })}
+              className="moodly-slider"
+            />
+          </label>
+
+          {typeStyle.supportsVariableWeight ? (
+            <label className="font-mono-ui flex shrink-0 items-center gap-2.5 whitespace-nowrap text-[10px] tracking-[0.14em] text-[var(--mood-muted)]">
+              <span>WGHT {typeStyle.fontWeight}</span>
+              <input
+                type="range"
+                min={minW}
+                max={maxW}
+                step={10}
+                value={typeStyle.fontWeight}
+                onChange={(e) => void updateTypography({ weight: Number(e.target.value) })}
+                className="moodly-slider"
+              />
+            </label>
+          ) : (
+            <span className="font-mono-ui shrink-0 whitespace-nowrap text-[10px] tracking-[0.14em] text-[var(--mood-muted)]/55">
+              WGHT {typeStyle.fontWeight}
+            </span>
+          )}
+
+          {typeStyle.supportsItalic ? (
+            <button
+              type="button"
+              onClick={() => void updateTypography({ italic: !shared.typography.italic })}
+              className={`font-mono-ui shrink-0 cursor-pointer whitespace-nowrap border-b pb-0.5 text-[10px] tracking-[0.15em] transition-colors ${
+                shared.typography.italic
+                  ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                  : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+              }`}
+            >
+              ITALIC
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={() =>
+              void updateTypography({ useExperimentalFace: !shared.typography.useExperimentalFace })
+            }
+            className={`font-mono-ui shrink-0 cursor-pointer whitespace-nowrap border-b pb-0.5 text-[10px] tracking-[0.15em] transition-colors ${
+              shared.typography.useExperimentalFace
+                ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+            }`}
+          >
+            SYNE
+          </button>
+
+          <label className="font-mono-ui flex shrink-0 items-center gap-2.5 whitespace-nowrap text-[10px] tracking-[0.14em] text-[var(--mood-muted)]">
+            <span>FLOAT {Math.round(shared.floating.opacity * 100)}%</span>
+            <input
+              type="range"
+              min={0.25}
+              max={1}
+              step={0.01}
+              value={shared.floating.opacity}
+              onChange={(e) => void updateFloatingConfig({ opacity: Number(e.target.value) })}
+              className="moodly-slider"
+            />
+          </label>
+
+          <button
+            type="button"
+            onClick={() =>
+              void updateFloatingConfig({ clickThrough: !shared.floating.clickThrough })
+            }
+            className={`font-mono-ui shrink-0 cursor-pointer whitespace-nowrap border-b pb-0.5 text-[10px] tracking-[0.15em] transition-colors ${
+              shared.floating.clickThrough
+                ? 'border-[var(--mood-accent)] text-[var(--mood-accent)]'
+                : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+            }`}
+          >
+            {shared.floating.clickThrough ? 'LOCKED' : 'LOCK OVERLAY'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void resetTypography()}
+            className="font-mono-ui ml-auto shrink-0 cursor-pointer whitespace-nowrap text-[10px] tracking-[0.15em] text-[var(--mood-muted)] transition-colors hover:text-[var(--mood-ink)]"
+          >
+            RESET
+          </button>
+        </section>
+      ) : null}
+
+      {/* Minimal bottom editorial mood index rail */}
+      <footer className="relative z-20 flex h-14 shrink-0 items-center justify-between border-t border-white/[0.08] px-10 md:px-16">
+        <nav className="flex items-center gap-6 overflow-x-auto" aria-label="Mood selector">
+          {MOOD_LIST.map((mood) => {
+            const active = mood.id === activeMoodId
+            return (
+              <button
+                key={mood.id}
+                type="button"
+                onClick={() => void setManualMood(mood.id)}
+                className={`font-mono-ui flex shrink-0 cursor-pointer items-center gap-2 border-b pb-1 pt-1 text-[11px] tracking-[0.16em] transition-colors duration-200 ${
+                  active
+                    ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                    : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+                }`}
+              >
+                <span className={active ? 'text-[var(--mood-accent)]' : 'opacity-50'}>
+                  {mood.index}
+                </span>
+                <span>{mood.label.toUpperCase()}</span>
+              </button>
+            )
+          })}
+        </nav>
+
+        <div className="flex shrink-0 items-center gap-6 pl-6">
+          <button
+            type="button"
+            onClick={() => setOpenTray((prev) => (prev === 'lyrics' ? 'none' : 'lyrics'))}
+            className={`font-mono-ui cursor-pointer border-b pb-1 text-[10px] tracking-[0.2em] transition-colors ${
+              openTray === 'lyrics'
+                ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+            }`}
+          >
+            LYRICS
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpenTray((prev) => (prev === 'typography' ? 'none' : 'typography'))}
+            className={`font-mono-ui cursor-pointer border-b pb-1 text-[10px] tracking-[0.2em] transition-colors ${
+              openTray === 'typography'
+                ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+            }`}
+          >
+            {openTray === 'typography' ? 'HIDE TYPE' : 'TYPOGRAPHY'}
+          </button>
+        </div>
+      </footer>
+    </div>
+  )
+}
