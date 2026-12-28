@@ -1,6 +1,6 @@
-# MOODLY — Architecture Decisions (Stages 1–5)
+# MOODLY — Architecture Decisions (Stages 1–6)
 
-This document records the architectural decisions, security boundaries, and stage progress across **Stage 1 (Shell)** through **Stage 5 (Mood Engine, GSAP Choreography & Three.js Shaders)**.
+This document records the architectural decisions, security boundaries, and stage progress across **Stage 1 (Shell)** through **Stage 6 (Windows Packaging)**.
 
 ## 1. Environment Baseline
 
@@ -74,4 +74,4 @@ src/
 - **Stage 4b (Done):** Zero-setup **Windows Media Session (SMTC)** companion adapter via official WinRT `GlobalSystemMediaTransportControls` (persistent hidden PowerShell worker with static script, zero scraping, instant Spotify Free detection, thumbnails as bounded `data:` URIs, OS play/pause/seek, deterministic `smtc:<hash>` IDs for caching lyrics & mood overrides).
 - **Stage 4c (Done):** Automatic runtime lyrics fetching via **LRCLIB** (`src/main/lyrics/lrclib-provider.ts` + `auto-lyrics-service.ts`): main-process only (renderer keeps `connect-src 'none'`), proper `User-Agent`, exact + cleaned-title/strict-duration fallback matching, `LRCLIB (lrclib.net)` attribution, 30-day SQLite TTL cache, 10-minute negative cache, stale-track race guard, and `AUTO-FETCH ON/OFF` + manual `FETCH` controls. Never scrapes Spotify's internal lyrics.
 - **Stage 5 (Done):** Fused automatic Mood Engine (audio + lexical lyric sentiment with manual override priority), `AUTO` rail mode, per-track override persistence, GSAP kinetic choreography, Three.js Wallpaper Mode GLSL shaders, dedicated **`EFFECTS`** tray (`CINEMA`, **`GAMER`** neon grid/RGB/HUD diamonds, **`CARTOON`** speed lines/halftone/cel-shaded starbursts), `AMBIENCE` toggle, and opt-in audio-only Windows WASAPI loopback **`BEATS`** sync.
-- **Stage 6 (Next):** `electron-builder` Windows packaging, app icons/metadata, and installer verification.
+- **Stage 6 (Done):** `electron-builder` Windows x64 packaging (`electron-builder.yml`, procedural multi-resolution `build/icon.ico` + `build/icon.png`, bundled `resources/THIRD_PARTY_FONT_LICENSES.txt` copied to `resources/licenses/`, ASAR archive, NSIS Setup installer `MOODLY-Setup-0.1.0-x64.exe`, and zero-install `MOODLY-Portable-0.1.0-x64.exe`).

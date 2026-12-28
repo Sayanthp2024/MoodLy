@@ -1,0 +1,41 @@
+appId: com.moodly.desktop
+productName: MOODLY
+copyright: Copyright © 2026 MOODLY
+
+directories:
+  buildResources: build
+  output: release
+
+files:
+  - out/**/*
+  - package.json
+  - "!**/node_modules/**"
+  - "!**/*.map"
+
+extraResources:
+  - from: resources/THIRD_PARTY_FONT_LICENSES.txt
+    to: licenses/THIRD_PARTY_FONT_LICENSES.txt
+
+asar: true
+
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: MOODLY
+  artifactName: MOODLY-Setup-${version}-${arch}.${ext}
+
+portable:
+  artifactName: MOODLY-Portable-${version}-${arch}.${ext}
