@@ -32,7 +32,10 @@ export function WallpaperMode() {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         void setPresentationModeOpen('wallpaper', false)
-      } else if (event.code === 'Space' && activeLyrics?.format === 'lrc') {
+      } else if (
+        event.code === 'Space' &&
+        (activeLyrics?.format === 'lrc' || shared.playback.source === 'local')
+      ) {
         event.preventDefault()
         void controlPlayback({ action: isPlaying ? 'pause' : 'play' })
       }
@@ -44,7 +47,7 @@ export function WallpaperMode() {
       }
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [setPresentationModeOpen, activeLyrics, isPlaying, controlPlayback])
+  }, [setPresentationModeOpen, activeLyrics, shared.playback.source, isPlaying, controlPlayback])
 
   const activeMoodId = shared.mood.moodId
   const profile = MOOD_PROFILES[activeMoodId]
@@ -63,14 +66,25 @@ export function WallpaperMode() {
     color: 'var(--mood-ink)'
   }
 
+  const activeTrack = shared.playback.source === 'local' ? shared.playback.track : null
+
   const heroText = activeLyrics
     ? frame.activeLine?.text ??
-      (frame.isInstrumentalBreak ? '· · ·' : activeLyrics.title ?? '· · ·')
-    : profile.specimen.leadLine
+      (frame.isInstrumentalBreak ? '· · ·' : activeLyrics.title ?? activeTrack?.title ?? '· · ·')
+    : activeTrack
+      ? activeTrack.title
+      : profile.specimen.leadLine
 
   const echoText = activeLyrics
-    ? frame.nextLine?.text ?? (activeLyrics.artist ? `— ${activeLyrics.artist}` : '')
-    : profile.specimen.echoLine
+    ? frame.nextLine?.text ??
+      (activeLyrics.artist
+        ? `— ${activeLyrics.artist}`
+        : activeTrack && activeTrack.artists.length > 0
+          ? `— ${activeTrack.artists.join(', ')}`
+          : '')
+    : activeTrack
+      ? activeTrack.artists.join(', ')
+      : profile.specimen.echoLine
 
   const renderKey = activeLyrics
     ? `${activeLyrics.trackId}-${frame.activeIndex}`

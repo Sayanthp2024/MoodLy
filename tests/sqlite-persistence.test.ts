@@ -3,7 +3,8 @@ import { MoodlyDatabase } from '../src/main/persistence/database'
 import {
   LyricsCacheRepository,
   MoodOverrideRepository,
-  PreferencesRepository
+  PreferencesRepository,
+  TrackRepository
 } from '../src/main/persistence/repositories'
 import { ingestLyricsContent } from '../src/main/lyrics/import-service'
 import { parseLrcContent } from '@shared/index'
@@ -112,5 +113,40 @@ describe('SQLite persistence layer (node:sqlite)', () => {
     expect(overrides.getTrackMoodOverride('track:1')).toBe('intense')
     overrides.clearTrackMoodOverride('track:1')
     expect(overrides.getTrackMoodOverride('track:1')).toBeNull()
+  })
+
+  it('persists local tracks, updates durations, and reports linked lyrics without exposing paths in summary', () => {
+    const db = createDb()
+    const tracks = new TrackRepository(db)
+    const cache = new LyricsCacheRepository(db)
+
+    tracks.upsertLocalTrack({
+      id: 'local:testtrack001',
+      title: 'Midnight Drift',
+      artists: ['Studio Demo'],
+      album: null,
+      durationMs: 0,
+      localPath: 'C:/Music/Studio Demo - Midnight Drift.flac',
+      localFormat: 'flac'
+    })
+    expect(tracks.updateDuration('local:testtrack001', 184000)).toBe(true)
+
+    const doc = parseLrcContent('[00:01.00]Drifting', {
+      trackId: 'local:testtrack001',
+      source: 'local-file'
+    })
+    cache.saveDocument(doc, '[00:01.00]Drifting')
+
+    const recent = tracks.listRecentLocalTracks()
+    expect(recent).toHaveLength(1)
+    expect(recent[0]?.durationMs).toBe(184000)
+    expect(recent[0]?.hasLyrics).toBe(true)
+    expect('localPath' in (recent[0] ?? {})).toBe(false)
+
+    expect(tracks.getLocalTrackRecord('local:testtrack001')?.localPath).toBe(
+      'C:/Music/Studio Demo - Midnight Drift.flac'
+    )
+    expect(tracks.removeLocalTrack('local:testtrack001')).toBe(true)
+    expect(tracks.listRecentLocalTracks()).toHaveLength(0)
   })
 })

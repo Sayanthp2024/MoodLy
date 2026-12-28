@@ -37,13 +37,20 @@ export function FloatingMode() {
 
   const showControls = hovered && !shared.floating.clickThrough
 
+  const activeTrack = shared.playback.source === 'local' ? shared.playback.track : null
+
   const primaryText = activeLyrics
-    ? frame.activeLine?.text ?? (frame.isInstrumentalBreak ? '· · ·' : activeLyrics.title ?? '· · ·')
-    : profile.specimen.leadLine
+    ? frame.activeLine?.text ??
+      (frame.isInstrumentalBreak ? '· · ·' : activeLyrics.title ?? activeTrack?.title ?? '· · ·')
+    : activeTrack
+      ? activeTrack.title
+      : profile.specimen.leadLine
 
   const secondaryText = activeLyrics
-    ? frame.nextLine?.text ?? activeLyrics.artist ?? ''
-    : profile.specimen.echoLine
+    ? frame.nextLine?.text ?? activeLyrics.artist ?? activeTrack?.artists.join(', ') ?? ''
+    : activeTrack
+      ? activeTrack.artists.join(', ')
+      : profile.specimen.echoLine
 
   const renderKey = activeLyrics
     ? `${activeLyrics.trackId}-${frame.activeIndex}`

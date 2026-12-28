@@ -1,6 +1,8 @@
 import type {
   CachedLyricsSummary,
   FloatingOverlayConfig,
+  LocalAudioFormat,
+  LocalTrackSummary,
   LyricLine,
   LyricsDocument,
   MoodId,
@@ -333,5 +335,151 @@ export class MoodOverrideRepository {
 
   clearTrackMoodOverride(trackId: string): void {
     this.db.connection.prepare('DELETE FROM mood_overrides WHERE track_id = ?').run(trackId)
+  }
+}
+
+interface LocalTrackRow {
+  id: string
+  title: string
+  artists_json: string
+  album: string | null
+  duration_ms: number
+  local_path: string
+  local_format: LocalAudioFormat
+  updated_at_ms: number
+  has_lyrics: number
+}
+
+export interface PersistedLocalTrackRecord {
+  readonly id: string
+  readonly title: string
+  readonly artists: readonly string[]
+  readonly album: string | null
+  readonly durationMs: number
+  readonly localPath: string
+  readonly localFormat: LocalAudioFormat
+  readonly updatedAtMs: number
+}
+
+export class TrackRepository {
+  constructor(private readonly db: MoodlyDatabase) {}
+
+  upsertLocalTrack(record: {
+    readonly id: string
+    readonly title: string
+    readonly artists: readonly string[]
+    readonly album: string | null
+    readonly durationMs: number
+    readonly localPath: string
+    readonly localFormat: LocalAudioFormat
+  }): void {
+    this.db.connection
+      .prepare(
+        `
+        INSERT INTO tracks (
+          id, source, title, artists_json, album, duration_ms,
+          artwork_url, local_path, local_format, external_uri, updated_at_ms
+        )
+        VALUES (?, 'local', ?, ?, ?, ?, NULL, ?, ?, NULL, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          title = excluded.title,
+          artists_json = excluded.artists_json,
+          album = excluded.album,
+          duration_ms = CASE WHEN excluded.duration_ms > 0 THEN excluded.duration_ms ELSE tracks.duration_ms END,
+          local_path = excluded.local_path,
+          local_format = excluded.local_format,
+          updated_at_ms = excluded.updated_at_ms
+        `
+      )
+      .run(
+        record.id,
+        record.title,
+        JSON.stringify(record.artists),
+        record.album,
+        Math.max(0, Math.round(record.durationMs)),
+        record.localPath,
+        record.localFormat,
+        Date.now()
+      )
+  }
+
+  getLocalTrackRecord(trackId: string): PersistedLocalTrackRecord | null {
+    const row = this.db.connection
+      .prepare(
+        `
+        SELECT id, title, artists_json, album, duration_ms, local_path, local_format, updated_at_ms, 0 AS has_lyrics
+        FROM tracks
+        WHERE id = ? AND source = 'local' AND local_path IS NOT NULL AND local_format IS NOT NULL
+        `
+      )
+      .get(trackId) as LocalTrackRow | undefined
+
+    if (!row) {
+      return null
+    }
+    const parsedArtists = safeParseJson<unknown[]>(row.artists_json)
+    const artists = Array.isArray(parsedArtists)
+      ? parsedArtists.filter((item): item is string => typeof item === 'string')
+      : []
+    return {
+      id: row.id,
+      title: row.title,
+      artists,
+      album: row.album,
+      durationMs: row.duration_ms,
+      localPath: row.local_path,
+      localFormat: row.local_format,
+      updatedAtMs: row.updated_at_ms
+    }
+  }
+
+  listRecentLocalTracks(): LocalTrackSummary[] {
+    const rows = this.db.connection
+      .prepare(
+        `
+        SELECT t.id, t.title, t.artists_json, t.album, t.duration_ms,
+               t.local_path, t.local_format, t.updated_at_ms,
+               CASE WHEN l.track_id IS NOT NULL THEN 1 ELSE 0 END AS has_lyrics
+        FROM tracks t
+        LEFT JOIN lyrics_cache l ON l.track_id = t.id
+        WHERE t.source = 'local' AND t.local_format IS NOT NULL
+        ORDER BY t.updated_at_ms DESC
+        LIMIT 50
+        `
+      )
+      .all() as unknown as LocalTrackRow[]
+
+    return rows.map((row) => {
+      const parsedArtists = safeParseJson<unknown[]>(row.artists_json)
+      const artists = Array.isArray(parsedArtists)
+        ? parsedArtists.filter((item): item is string => typeof item === 'string')
+        : []
+      return {
+        id: row.id,
+        title: row.title,
+        artists,
+        album: row.album,
+        durationMs: row.duration_ms,
+        localFormat: row.local_format,
+        updatedAtMs: row.updated_at_ms,
+        hasLyrics: row.has_lyrics === 1
+      }
+    })
+  }
+
+  updateDuration(trackId: string, durationMs: number): boolean {
+    const result = this.db.connection
+      .prepare(
+        "UPDATE tracks SET duration_ms = ?, updated_at_ms = ? WHERE id = ? AND source = 'local'"
+      )
+      .run(Math.max(0, Math.round(durationMs)), Date.now(), trackId)
+    return result.changes > 0
+  }
+
+  removeLocalTrack(trackId: string): boolean {
+    const result = this.db.connection
+      .prepare("DELETE FROM tracks WHERE id = ? AND source = 'local'")
+      .run(trackId)
+    return result.changes > 0
   }
 }

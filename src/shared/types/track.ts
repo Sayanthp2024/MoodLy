@@ -18,7 +18,36 @@ export interface UnifiedTrack {
   readonly durationMs: number
   readonly artworkUrl: string | null
   readonly localFormat?: LocalAudioFormat
+  /** Safe custom-protocol stream URL for allowlisted local audio (never a raw filesystem path). */
+  readonly streamUrl?: string
   readonly externalUri?: string
+}
+
+export interface LocalTrackSummary {
+  readonly id: string
+  readonly title: string
+  readonly artists: readonly string[]
+  readonly album: string | null
+  readonly durationMs: number
+  readonly localFormat: LocalAudioFormat
+  readonly updatedAtMs: number
+  readonly hasLyrics: boolean
+}
+
+export type LocalOpenFileResult =
+  | { readonly status: 'cancelled' }
+  | {
+      readonly status: 'opened'
+      readonly track: UnifiedTrack
+      readonly autoLoadedSiblingLrc: boolean
+    }
+
+export interface LocalPlaybackSyncPayload {
+  readonly trackId: string
+  readonly status: PlaybackStatus
+  readonly positionMs: number
+  readonly durationMs: number
+  readonly volume: number
 }
 
 export type PlaybackStatus = 'idle' | 'playing' | 'paused' | 'buffering'
@@ -39,6 +68,7 @@ export type PlaybackControlPayload =
   | { readonly action: 'pause' }
   | { readonly action: 'reset' }
   | { readonly action: 'seek'; readonly positionMs: number }
+  | { readonly action: 'volume'; readonly volume: number }
 
 export interface MusicSourceAdapter {
   readonly kind: MusicSourceKind

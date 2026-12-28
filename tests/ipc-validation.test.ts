@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   IpcValidationError,
+  validateAudioFeatureSnapshot,
   validateFloatingConfigPatch,
+  validateLocalDurationPayload,
+  validateLocalPlaybackSyncPayload,
   validateLyricsImportText,
   validateLyricsOffsetPayload,
   validateMoodId,
@@ -114,5 +117,65 @@ describe('IPC runtime validation schemas', () => {
     expect(() => validatePlaybackControlPayload({ action: 'play', positionMs: 500 })).toThrow(
       IpcValidationError
     )
+    expect(validatePlaybackControlPayload({ action: 'volume', volume: 0.65 })).toEqual({
+      action: 'volume',
+      volume: 0.65
+    })
+    expect(() => validatePlaybackControlPayload({ action: 'volume', volume: 1.5 })).toThrow(
+      IpcValidationError
+    )
+  })
+
+  it('validates Stage 3 local playback sync, duration, and audio feature snapshots', () => {
+    expect(
+      validateLocalPlaybackSyncPayload({
+        trackId: 'local:abcdef0123456789',
+        status: 'playing',
+        positionMs: 1200.4,
+        durationMs: 180000,
+        volume: 0.8
+      })
+    ).toEqual({
+      trackId: 'local:abcdef0123456789',
+      status: 'playing',
+      positionMs: 1200,
+      durationMs: 180000,
+      volume: 0.8
+    })
+    expect(() =>
+      validateLocalPlaybackSyncPayload({
+        trackId: 'local:1',
+        status: 'hacked',
+        positionMs: 0,
+        durationMs: 1000,
+        volume: 1
+      })
+    ).toThrow(IpcValidationError)
+
+    expect(validateLocalDurationPayload({ trackId: 'local:1', durationMs: 99999.2 })).toEqual({
+      trackId: 'local:1',
+      durationMs: 99999
+    })
+
+    expect(
+      validateAudioFeatureSnapshot({
+        energy: 0.5,
+        valence: 0.6,
+        bpm: 122.4,
+        brightness: 0.4,
+        transientStrength: 0.3,
+        capturedAtMs: 123456
+      }).bpm
+    ).toBe(122)
+    expect(() =>
+      validateAudioFeatureSnapshot({
+        energy: 2,
+        valence: 0.5,
+        bpm: null,
+        brightness: 0.4,
+        transientStrength: 0.3,
+        capturedAtMs: 123456
+      })
+    ).toThrow(IpcValidationError)
   })
 })

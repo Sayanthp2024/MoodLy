@@ -1,11 +1,15 @@
 import { app, globalShortcut } from 'electron'
 import { join } from 'node:path'
 import { ALLOWED_UNLOCK_SHORTCUT } from '@shared/index'
+import { LocalMediaRegistry, registerMoodlyMediaScheme } from './audio/media-registry'
 import { registerIpcHandlers } from './ipc/register-ipc'
 import { initializePersistence, type PersistenceContext } from './persistence'
 import { installDefaultSessionSecurity } from './security/policies'
 import { SharedStateStore } from './state/shared-state'
 import { WindowManager } from './windows/window-manager'
+
+// Must execute synchronously before app `ready` for streaming + CORS Web Audio support.
+registerMoodlyMediaScheme()
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock()
 
@@ -15,6 +19,7 @@ if (!hasSingleInstanceLock) {
   let windowManager: WindowManager | null = null
   let persistence: PersistenceContext | null = null
   let stateStore: SharedStateStore | null = null
+  const mediaRegistry = new LocalMediaRegistry()
 
   app.setName('MOODLY')
   app.setAppUserModelId('com.moodly.desktop')
@@ -41,6 +46,7 @@ if (!hasSingleInstanceLock) {
 
   void app.whenReady().then(() => {
     installDefaultSessionSecurity()
+    mediaRegistry.installProtocolHandler()
 
     let hydratedPrefs: ReturnType<PersistenceContext['preferences']['loadShellPreferences']> | null =
       null
@@ -84,7 +90,7 @@ if (!hasSingleInstanceLock) {
       windowManager?.broadcastState(nextState)
     })
 
-    registerIpcHandlers(stateStore, windowManager, persistence)
+    registerIpcHandlers(stateStore, windowManager, persistence, mediaRegistry)
 
     // Global recovery shortcut so users can always restore mouse interaction
     // when Floating Mode is locked click-through.

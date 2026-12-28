@@ -1,7 +1,11 @@
 import { MAX_LYRICS_TEXT_BYTES } from '../constants/ipc-channels'
 import type { LyricsImportTextInput } from '../types/lyrics'
-import { MOOD_IDS, type MoodId } from '../types/mood'
-import type { PlaybackControlPayload } from '../types/track'
+import { MOOD_IDS, type AudioFeatureSnapshot, type MoodId } from '../types/mood'
+import type {
+  LocalPlaybackSyncPayload,
+  PlaybackControlPayload,
+  PlaybackStatus
+} from '../types/track'
 import type { TypographyOverrides } from '../types/typography'
 import { PRESENTATION_MODES, type FloatingOverlayConfig, type PresentationMode } from '../types/window'
 import type { WindowAction } from '../types/ipc'
@@ -288,25 +292,113 @@ export function validateLyricsOffsetPayload(value: unknown): {
   }
 }
 
+const PLAYBACK_STATUSES = new Set<string>(['idle', 'playing', 'paused', 'buffering'])
+
 export function validatePlaybackControlPayload(value: unknown): PlaybackControlPayload {
   if (!isPlainObject(value)) {
     throw new IpcValidationError('Playback control payload must be a plain object')
   }
-  assertAllowedKeys(value, ['action', 'positionMs'], 'PlaybackControlPayload')
+  assertAllowedKeys(value, ['action', 'positionMs', 'volume'], 'PlaybackControlPayload')
 
   const action = value['action']
   if (action === 'play' || action === 'pause' || action === 'reset') {
     if ('positionMs' in value && value['positionMs'] !== undefined) {
       throw new IpcValidationError(`Field "positionMs" is not allowed for action "${action}"`)
     }
+    if ('volume' in value && value['volume'] !== undefined) {
+      throw new IpcValidationError(`Field "volume" is not allowed for action "${action}"`)
+    }
     return { action }
   }
   if (action === 'seek') {
+    if ('volume' in value && value['volume'] !== undefined) {
+      throw new IpcValidationError('Field "volume" is not allowed for action "seek"')
+    }
     const positionMs = Math.round(
       assertFiniteNumberInRange(value['positionMs'], 0, 86_400_000, 'positionMs')
     )
     return { action: 'seek', positionMs }
   }
+  if (action === 'volume') {
+    if ('positionMs' in value && value['positionMs'] !== undefined) {
+      throw new IpcValidationError('Field "positionMs" is not allowed for action "volume"')
+    }
+    const volume = assertFiniteNumberInRange(value['volume'], 0, 1, 'volume')
+    return { action: 'volume', volume }
+  }
 
   throw new IpcValidationError(`Invalid playback action: ${String(action)}`)
+}
+
+export function validateLocalPlaybackSyncPayload(value: unknown): LocalPlaybackSyncPayload {
+  if (!isPlainObject(value)) {
+    throw new IpcValidationError('Local playback sync payload must be a plain object')
+  }
+  assertAllowedKeys(
+    value,
+    ['trackId', 'status', 'positionMs', 'durationMs', 'volume'],
+    'LocalPlaybackSyncPayload'
+  )
+  const rawStatus = value['status']
+  if (typeof rawStatus !== 'string' || !PLAYBACK_STATUSES.has(rawStatus)) {
+    throw new IpcValidationError(`Invalid playback status: ${String(rawStatus)}`)
+  }
+  return {
+    trackId: validateTrackId(value['trackId']),
+    status: rawStatus as PlaybackStatus,
+    positionMs: Math.round(
+      assertFiniteNumberInRange(value['positionMs'], 0, 86_400_000, 'positionMs')
+    ),
+    durationMs: Math.round(
+      assertFiniteNumberInRange(value['durationMs'], 0, 86_400_000, 'durationMs')
+    ),
+    volume: assertFiniteNumberInRange(value['volume'], 0, 1, 'volume')
+  }
+}
+
+export function validateLocalDurationPayload(value: unknown): {
+  trackId: string
+  durationMs: number
+} {
+  if (!isPlainObject(value)) {
+    throw new IpcValidationError('Local duration payload must be a plain object')
+  }
+  assertAllowedKeys(value, ['trackId', 'durationMs'], 'LocalDurationPayload')
+  return {
+    trackId: validateTrackId(value['trackId']),
+    durationMs: Math.round(
+      assertFiniteNumberInRange(value['durationMs'], 0, 86_400_000, 'durationMs')
+    )
+  }
+}
+
+export function validateAudioFeatureSnapshot(value: unknown): AudioFeatureSnapshot {
+  if (!isPlainObject(value)) {
+    throw new IpcValidationError('Audio feature snapshot must be a plain object')
+  }
+  assertAllowedKeys(
+    value,
+    ['energy', 'valence', 'bpm', 'brightness', 'transientStrength', 'capturedAtMs'],
+    'AudioFeatureSnapshot'
+  )
+  const rawBpm = value['bpm']
+  let bpm: number | null = null
+  if (rawBpm !== null) {
+    bpm = Math.round(assertFiniteNumberInRange(rawBpm, 30, 260, 'bpm'))
+  }
+  return {
+    energy: assertFiniteNumberInRange(value['energy'], 0, 1, 'energy'),
+    valence: assertFiniteNumberInRange(value['valence'], 0, 1, 'valence'),
+    bpm,
+    brightness: assertFiniteNumberInRange(value['brightness'], 0, 1, 'brightness'),
+    transientStrength: assertFiniteNumberInRange(
+      value['transientStrength'],
+      0,
+      1,
+      'transientStrength'
+    ),
+    capturedAtMs: Math.round(
+      assertFiniteNumberInRange(value['capturedAtMs'], 0, Number.MAX_SAFE_INTEGER, 'capturedAtMs')
+    )
+  }
 }

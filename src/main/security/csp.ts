@@ -8,7 +8,7 @@ export function buildContentSecurityPolicy(devOrigin: string | null): string {
       `font-src 'self' ${devOrigin} data:`,
       `img-src 'self' ${devOrigin} data:`,
       `connect-src 'self' ${devOrigin} ${wsOrigin}`,
-      "media-src 'self'",
+      "media-src 'self' moodly-media:",
       "base-uri 'none'",
       "form-action 'none'",
       "frame-ancestors 'none'"
@@ -21,7 +21,7 @@ export function buildContentSecurityPolicy(devOrigin: string | null): string {
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self'",
     "img-src 'self' data:",
-    "media-src 'self'",
+    "media-src 'self' moodly-media:",
     "connect-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",

@@ -5,8 +5,11 @@ import {
   DEFAULT_TYPOGRAPHY_OVERRIDES,
   PRESENTATION_MODES,
   type AppRuntimeInfo,
+  type AudioFeatureSnapshot,
   type CachedLyricsSummary,
   type FloatingOverlayConfig,
+  type LocalPlaybackSyncPayload,
+  type LocalTrackSummary,
   type LyricsImportTextInput,
   type MoodId,
   type PlaybackControlPayload,
@@ -24,10 +27,19 @@ export function resolvePresentationModeFromHash(hash: string): PresentationMode 
   return 'player'
 }
 
+const IDLE_AUDIO_FEATURES: AudioFeatureSnapshot = Object.freeze({
+  energy: 0,
+  valence: 0.5,
+  bpm: null,
+  brightness: 0,
+  transientStrength: 0,
+  capturedAtMs: 0
+})
+
 function createInitialFallbackState(): SharedAppState {
   return {
     revision: 0,
-    stage: 'stage-2-lyrics',
+    stage: 'stage-3-local-audio',
     mood: {
       moodId: DEFAULT_MOOD_ID,
       source: 'default',
@@ -61,9 +73,14 @@ interface MoodlyStoreState {
   readonly appInfo: AppRuntimeInfo | null
   readonly shared: SharedAppState
   readonly cachedLyrics: readonly CachedLyricsSummary[]
+  readonly recentTracks: readonly LocalTrackSummary[]
+  readonly audioFeatures: AudioFeatureSnapshot
+  readonly lastAutoLoadedLrc: boolean
   readonly hydrated: boolean
   readonly ipcError: string | null
   hydrate: () => Promise<() => void>
+  setAudioFeatures: (features: AudioFeatureSnapshot) => void
+  setIpcError: (message: string | null) => void
   setManualMood: (moodId: MoodId | null) => Promise<void>
   updateTypography: (patch: Partial<TypographyOverrides>) => Promise<void>
   resetTypography: () => Promise<void>
@@ -78,6 +95,13 @@ interface MoodlyStoreState {
   setLyricsOffset: (trackId: string, offsetMs: number) => Promise<void>
   clearActiveLyrics: () => Promise<void>
   controlPlayback: (payload: PlaybackControlPayload) => Promise<void>
+  refreshRecentTracks: () => Promise<void>
+  openLocalAudioFile: () => Promise<boolean>
+  loadLocalTrack: (trackId: string) => Promise<void>
+  removeLocalTrack: (trackId: string) => Promise<void>
+  clearLocalTrack: () => Promise<void>
+  syncLocalPlayback: (payload: LocalPlaybackSyncPayload) => Promise<void>
+  reportLocalDuration: (trackId: string, durationMs: number) => Promise<void>
 }
 
 export const useMoodlyStore = create<MoodlyStoreState>((set, get) => {
@@ -91,12 +115,18 @@ export const useMoodlyStore = create<MoodlyStoreState>((set, get) => {
     appInfo: null,
     shared: createInitialFallbackState(),
     cachedLyrics: [],
+    recentTracks: [],
+    audioFeatures: IDLE_AUDIO_FEATURES,
+    lastAutoLoadedLrc: false,
     hydrated: false,
     ipcError: null,
 
     hydrate: async () => {
-      const unsubscribe = window.moodly.onStateChanged((next) => {
+      const unsubscribeState = window.moodly.onStateChanged((next) => {
         applyShared(next)
+      })
+      const unsubscribeFeatures = window.moodly.onAudioFeaturesChanged((features) => {
+        set({ audioFeatures: features })
       })
 
       try {
@@ -105,13 +135,18 @@ export const useMoodlyStore = create<MoodlyStoreState>((set, get) => {
           window.moodly.getState()
         ])
         let cachedLyrics: readonly CachedLyricsSummary[] = []
+        let recentTracks: readonly LocalTrackSummary[] = []
         if (shared.persistenceReady) {
-          cachedLyrics = await window.moodly.listCachedLyrics()
+          ;[cachedLyrics, recentTracks] = await Promise.all([
+            window.moodly.listCachedLyrics(),
+            window.moodly.listRecentLocalTracks()
+          ])
         }
         set({
           appInfo,
           shared,
           cachedLyrics,
+          recentTracks,
           hydrated: true,
           ipcError: null
         })
@@ -122,7 +157,18 @@ export const useMoodlyStore = create<MoodlyStoreState>((set, get) => {
         })
       }
 
-      return unsubscribe
+      return () => {
+        unsubscribeState()
+        unsubscribeFeatures()
+      }
+    },
+
+    setAudioFeatures: (features) => {
+      set({ audioFeatures: features })
+    },
+
+    setIpcError: (message) => {
+      set({ ipcError: message })
     },
 
     setManualMood: async (moodId) => {
@@ -261,6 +307,81 @@ export const useMoodlyStore = create<MoodlyStoreState>((set, get) => {
         applyShared(next)
       } catch (err) {
         set({ ipcError: err instanceof Error ? err.message : 'Playback control failed.' })
+      }
+    },
+
+    refreshRecentTracks: async () => {
+      try {
+        const recentTracks = await window.moodly.listRecentLocalTracks()
+        set({ recentTracks, ipcError: null })
+      } catch (err) {
+        set({ ipcError: err instanceof Error ? err.message : 'Failed to read recent tracks.' })
+      }
+    },
+
+    openLocalAudioFile: async () => {
+      try {
+        const { result, state } = await window.moodly.openLocalAudioFile()
+        applyShared(state)
+        if (result.status === 'opened') {
+          set({ lastAutoLoadedLrc: result.autoLoadedSiblingLrc })
+          await Promise.all([get().refreshRecentTracks(), get().refreshCachedLyrics()])
+          return true
+        }
+        return false
+      } catch (err) {
+        set({ ipcError: err instanceof Error ? err.message : 'Failed to open local audio file.' })
+        return false
+      }
+    },
+
+    loadLocalTrack: async (trackId) => {
+      try {
+        const next = await window.moodly.loadLocalTrack(trackId)
+        applyShared(next)
+        set({ lastAutoLoadedLrc: false })
+        await Promise.all([get().refreshRecentTracks(), get().refreshCachedLyrics()])
+      } catch (err) {
+        set({ ipcError: err instanceof Error ? err.message : 'Failed to load local track.' })
+      }
+    },
+
+    removeLocalTrack: async (trackId) => {
+      try {
+        const { state } = await window.moodly.removeLocalTrack(trackId)
+        applyShared(state)
+        await get().refreshRecentTracks()
+      } catch (err) {
+        set({ ipcError: err instanceof Error ? err.message : 'Failed to remove local track.' })
+      }
+    },
+
+    clearLocalTrack: async () => {
+      try {
+        const next = await window.moodly.clearLocalTrack()
+        applyShared(next)
+        set({ audioFeatures: IDLE_AUDIO_FEATURES, lastAutoLoadedLrc: false })
+      } catch (err) {
+        set({ ipcError: err instanceof Error ? err.message : 'Failed to clear local track.' })
+      }
+    },
+
+    syncLocalPlayback: async (payload) => {
+      try {
+        const next = await window.moodly.syncLocalPlayback(payload)
+        applyShared(next)
+      } catch {
+        // Ignore transient sync mismatch after track unload.
+      }
+    },
+
+    reportLocalDuration: async (trackId, durationMs) => {
+      try {
+        const next = await window.moodly.reportLocalDuration(trackId, durationMs)
+        applyShared(next)
+        await get().refreshRecentTracks()
+      } catch {
+        // Non-fatal metadata update.
       }
     }
   }

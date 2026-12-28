@@ -3,9 +3,14 @@ import type {
   LyricsImportFileResult,
   LyricsImportTextInput
 } from './lyrics'
-import type { MoodId } from './mood'
+import type { AudioFeatureSnapshot, MoodId } from './mood'
 import type { AppRuntimeInfo, SharedAppState } from './state'
-import type { PlaybackControlPayload } from './track'
+import type {
+  LocalOpenFileResult,
+  LocalPlaybackSyncPayload,
+  LocalTrackSummary,
+  PlaybackControlPayload
+} from './track'
 import type { TypographyOverrides } from './typography'
 import type { FloatingOverlayConfig, PresentationMode } from './window'
 
@@ -40,5 +45,22 @@ export interface MoodlyApi {
   readonly setLyricsOffset: (trackId: string, offsetMs: number) => Promise<SharedAppState>
   readonly clearActiveLyrics: () => Promise<SharedAppState>
   readonly controlPlayback: (payload: PlaybackControlPayload) => Promise<SharedAppState>
+  readonly openLocalAudioFile: () => Promise<{
+    readonly result: LocalOpenFileResult
+    readonly state: SharedAppState
+  }>
+  readonly listRecentLocalTracks: () => Promise<readonly LocalTrackSummary[]>
+  readonly loadLocalTrack: (trackId: string) => Promise<SharedAppState>
+  readonly removeLocalTrack: (trackId: string) => Promise<{
+    readonly removed: boolean
+    readonly state: SharedAppState
+  }>
+  readonly clearLocalTrack: () => Promise<SharedAppState>
+  readonly syncLocalPlayback: (payload: LocalPlaybackSyncPayload) => Promise<SharedAppState>
+  readonly reportLocalDuration: (trackId: string, durationMs: number) => Promise<SharedAppState>
+  readonly publishAudioFeatures: (features: AudioFeatureSnapshot) => void
+  readonly onAudioFeaturesChanged: (
+    listener: (features: AudioFeatureSnapshot) => void
+  ) => () => void
   readonly onStateChanged: (listener: (state: SharedAppState) => void) => () => void
 }

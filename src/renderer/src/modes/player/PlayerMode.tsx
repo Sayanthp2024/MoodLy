@@ -1,12 +1,14 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { formatTimestampMs, MOOD_LIST, MOOD_PROFILES, type MoodId } from '@shared/index'
+import { AudioTray } from '../../components/AudioTray'
 import { LyricsTray } from '../../components/LyricsTray'
 import { StageAtmosphere } from '../../components/StageAtmosphere'
+import { useLocalAudioController } from '../../integrations'
 import { useSyncedLyrics } from '../../lyrics'
 import { useMoodlyStore } from '../../store/useMoodlyStore'
 import { computeTypographyStyle, moodToCssVariables } from '../../typography'
 
-type OpenTray = 'none' | 'typography' | 'lyrics'
+type OpenTray = 'none' | 'audio' | 'lyrics' | 'typography'
 
 function CaptionButton({
   label,
@@ -36,10 +38,13 @@ function CaptionButton({
 }
 
 export function PlayerMode() {
+  useLocalAudioController()
+
   const [openTray, setOpenTray] = useState<OpenTray>('none')
   const shared = useMoodlyStore((s) => s.shared)
   const appInfo = useMoodlyStore((s) => s.appInfo)
   const ipcError = useMoodlyStore((s) => s.ipcError)
+  const audioFeatures = useMoodlyStore((s) => s.audioFeatures)
   const setManualMood = useMoodlyStore((s) => s.setManualMood)
   const updateTypography = useMoodlyStore((s) => s.updateTypography)
   const resetTypography = useMoodlyStore((s) => s.resetTypography)
@@ -50,6 +55,12 @@ export function PlayerMode() {
   const controlPlayback = useMoodlyStore((s) => s.controlPlayback)
 
   const { document: activeLyrics, positionMs, frame, isPlaying } = useSyncedLyrics()
+
+  const isLocalActive = shared.playback.source === 'local' && shared.playback.track !== null
+  const activeTrack = isLocalActive ? shared.playback.track : null
+  const isLrcActive = activeLyrics?.format === 'lrc'
+  const isPlainActive = activeLyrics?.format === 'plain'
+  const canTransport = isLocalActive || isLrcActive
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -63,7 +74,7 @@ export function PlayerMode() {
       ) {
         return
       }
-      if (activeLyrics?.format === 'lrc') {
+      if (canTransport) {
         event.preventDefault()
         void controlPlayback({ action: isPlaying ? 'pause' : 'play' })
       }
@@ -72,13 +83,15 @@ export function PlayerMode() {
     return () => {
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [activeLyrics, isPlaying, controlPlayback])
+  }, [canTransport, isPlaying, controlPlayback])
 
   const activeMoodId: MoodId = shared.mood.moodId
   const profile = MOOD_PROFILES[activeMoodId]
   const typeStyle = computeTypographyStyle(activeMoodId, shared.typography, 'steady')
   const echoStyle = computeTypographyStyle(activeMoodId, shared.typography, 'whisper')
   const rootVars = moodToCssVariables(activeMoodId) as CSSProperties
+
+  const energyScaleBoost = isLocalActive && isPlaying ? 1 + audioFeatures.transientStrength * 0.028 : 1
 
   const leadInlineStyle: CSSProperties = {
     fontFamily: typeStyle.cssFontFamily,
@@ -88,10 +101,10 @@ export function PlayerMode() {
     letterSpacing: `${typeStyle.letterSpacingEm}em`,
     lineHeight: typeStyle.lineHeight,
     textTransform: typeStyle.textTransform,
-    fontSize: `calc(clamp(2.8rem, 7.6vw, 6.8rem) * ${typeStyle.scale})`,
+    fontSize: `calc(clamp(2.8rem, 7.6vw, 6.8rem) * ${typeStyle.scale * energyScaleBoost})`,
     color: 'var(--mood-ink)',
     transition:
-      'font-size 360ms var(--mood-ease), letter-spacing 360ms var(--mood-ease), color 700ms var(--mood-ease)'
+      'font-size 180ms var(--mood-ease), letter-spacing 360ms var(--mood-ease), color 700ms var(--mood-ease)'
   }
 
   const echoInlineStyle: CSSProperties = {
@@ -110,9 +123,23 @@ export function PlayerMode() {
 
   const [minW, maxW] = typeStyle.weightRange
   const unlockShortcut = appInfo?.unlockShortcut.replace('CommandOrControl', 'Ctrl') ?? 'Ctrl+Shift+M'
-  const isLrcActive = activeLyrics?.format === 'lrc'
-  const isPlainActive = activeLyrics?.format === 'plain'
   const totalDurationMs = shared.playback.durationMs || activeLyrics?.durationMs || 0
+
+  const headerContextLabel = activeTrack
+    ? `${activeTrack.title}${activeTrack.artists.length > 0 ? ` — ${activeTrack.artists.join(', ')}` : ''}`.toUpperCase()
+    : activeLyrics
+      ? `${activeLyrics.title ?? 'UNTITLED'}${activeLyrics.artist ? ` — ${activeLyrics.artist}` : ''}`.toUpperCase()
+      : profile.motion.name.toUpperCase()
+
+  const sourceBadge = isLocalActive
+    ? `LOCAL · ${activeTrack?.localFormat?.toUpperCase() ?? 'AUDIO'}${
+        audioFeatures.bpm !== null ? ` · ${audioFeatures.bpm} BPM` : ''
+      }`
+    : isLrcActive
+      ? 'LRC PREVIEW CLOCK'
+      : isPlainActive
+        ? 'PLAIN TEXT · UNSYNCED'
+        : shared.mood.source.toUpperCase()
 
   return (
     <div
@@ -128,7 +155,7 @@ export function PlayerMode() {
             MOODLY
           </span>
           <span className="font-mono-ui text-[10px] tracking-[0.2em] text-[var(--mood-muted)]">
-            STAGE 02 · LYRICS
+            STAGE 03 · AUDIO
           </span>
         </div>
 
@@ -204,19 +231,11 @@ export function PlayerMode() {
             <span>·</span>
             <span>{profile.label.toUpperCase()}</span>
             <span>·</span>
-            <span className="truncate">
-              {activeLyrics
-                ? `${activeLyrics.title ?? 'UNTITLED'}${activeLyrics.artist ? ` — ${activeLyrics.artist}` : ''}`.toUpperCase()
-                : profile.motion.name.toUpperCase()}
-            </span>
+            <span className="truncate">{headerContextLabel}</span>
           </div>
 
           <div className="font-mono-ui shrink-0 text-[10px] tracking-[0.2em] text-[var(--mood-muted)]">
-            {isLrcActive
-              ? 'LRC PREVIEW CLOCK'
-              : isPlainActive
-                ? 'PLAIN TEXT · UNSYNCED'
-                : shared.mood.source.toUpperCase()}
+            {sourceBadge}
             {shared.floating.clickThrough && shared.windows.floatingOpen ? (
               <span className="ml-4 text-[var(--mood-accent)]">
                 OVERLAY LOCKED ({unlockShortcut})
@@ -292,6 +311,27 @@ export function PlayerMode() {
               ))}
             </div>
           </section>
+        ) : activeTrack ? (
+          <section
+            key={activeTrack.id}
+            className="flex max-w-[92vw] flex-col items-start justify-center py-6"
+            aria-live="polite"
+          >
+            <h1 className="moodly-stage-enter m-0 text-balance" style={leadInlineStyle}>
+              {activeTrack.title}
+            </h1>
+            <p className="moodly-echo-enter mt-5 max-w-[40ch]" style={echoInlineStyle}>
+              {activeTrack.artists.length > 0
+                ? activeTrack.artists.join(', ')
+                : `${activeTrack.localFormat?.toUpperCase() ?? 'LOCAL'} audio loaded`}
+            </p>
+            <div className="mt-6 h-px w-48 overflow-hidden bg-white/[0.1]" aria-hidden="true">
+              <div
+                className="h-full bg-[var(--mood-accent)] transition-[width] duration-100"
+                style={{ width: `${Math.round(audioFeatures.energy * 100)}%` }}
+              />
+            </div>
+          </section>
         ) : (
           <section
             key={`${activeMoodId}-${typeStyle.isExperimentalOverride ? 'syne' : 'mood'}`}
@@ -315,9 +355,11 @@ export function PlayerMode() {
                 ? `${activeLyrics.format.toUpperCase()} · ${activeLyrics.lines.length} LINES${
                     activeLyrics.attribution ? ` · BY ${activeLyrics.attribution.toUpperCase()}` : ''
                   }`
-                : typeStyle.isExperimentalOverride
-                  ? `EXPERIMENTAL OVERRIDE · SYNE VARIABLE · ${typeStyle.fontWeight}`
-                  : `SPECIMEN · ${typeStyle.fontFamilyName.toUpperCase()} · ${typeStyle.fontWeight}`}
+                : activeTrack
+                  ? `NO LYRICS ATTACHED · IMPORT .LRC IN LYRICS`
+                  : typeStyle.isExperimentalOverride
+                    ? `EXPERIMENTAL OVERRIDE · SYNE VARIABLE · ${typeStyle.fontWeight}`
+                    : `SPECIMEN · ${typeStyle.fontFamilyName.toUpperCase()} · ${typeStyle.fontWeight}`}
             </span>
           </div>
 
@@ -327,16 +369,18 @@ export function PlayerMode() {
             </span>
           ) : (
             <span className="font-mono-ui text-[10px] tracking-[0.18em] text-[var(--mood-muted)]/75">
-              {shared.persistenceReady ? 'SQLITE READY' : 'NO DB'} · AUDIO &amp; SPOTIFY: STAGE 03–04
+              {isLocalActive
+                ? `ENERGY ${Math.round(audioFeatures.energy * 100)}% · SPOTIFY: STAGE 04`
+                : `${shared.persistenceReady ? 'SQLITE READY' : 'NO DB'} · SPOTIFY: STAGE 04`}
             </span>
           )}
         </div>
       </main>
 
-      {/* Hairline LRC Preview Clock transport (only shown when synchronized LRC is loaded) */}
-      {isLrcActive && activeLyrics ? (
+      {/* Hairline unified transport (local audio OR LRC preview clock) */}
+      {canTransport ? (
         <section
-          aria-label="LRC preview playback clock"
+          aria-label="Playback transport"
           className="relative z-20 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-white/[0.07] bg-black/20 px-10 py-2.5 md:px-16"
         >
           <button
@@ -361,7 +405,7 @@ export function PlayerMode() {
 
           <input
             type="range"
-            aria-label="Seek lyrics position"
+            aria-label="Seek playback position"
             min={0}
             max={Math.max(1000, totalDurationMs)}
             step={100}
@@ -377,32 +421,60 @@ export function PlayerMode() {
             {formatTimestampMs(totalDurationMs)}
           </span>
 
-          <div className="font-mono-ui ml-2 flex items-center gap-2 text-[10px] tracking-[0.14em] text-[var(--mood-muted)]">
-            <button
-              type="button"
-              onClick={() => void setLyricsOffset(activeLyrics.trackId, activeLyrics.offsetMs - 250)}
-              className="cursor-pointer px-1 hover:text-[var(--mood-ink)]"
-              aria-label="Delay lyrics by 250ms"
-            >
-              −
-            </button>
-            <span className="tabular-nums">
-              OFFSET {activeLyrics.offsetMs >= 0 ? '+' : ''}
-              {activeLyrics.offsetMs}MS
-            </span>
-            <button
-              type="button"
-              onClick={() => void setLyricsOffset(activeLyrics.trackId, activeLyrics.offsetMs + 250)}
-              className="cursor-pointer px-1 hover:text-[var(--mood-ink)]"
-              aria-label="Advance lyrics by 250ms"
-            >
-              +
-            </button>
-          </div>
+          {isLocalActive ? (
+            <label className="font-mono-ui flex shrink-0 items-center gap-2 text-[10px] tracking-[0.14em] text-[var(--mood-muted)]">
+              <span>VOL {Math.round(shared.playback.volume * 100)}</span>
+              <input
+                type="range"
+                aria-label="Volume"
+                min={0}
+                max={1}
+                step={0.01}
+                value={shared.playback.volume}
+                onChange={(e) =>
+                  void controlPlayback({ action: 'volume', volume: Number(e.target.value) })
+                }
+                className="moodly-slider"
+                style={{ width: '56px' }}
+              />
+            </label>
+          ) : null}
+
+          {isLrcActive && activeLyrics ? (
+            <div className="font-mono-ui flex items-center gap-2 text-[10px] tracking-[0.14em] text-[var(--mood-muted)]">
+              <button
+                type="button"
+                onClick={() => void setLyricsOffset(activeLyrics.trackId, activeLyrics.offsetMs - 250)}
+                className="cursor-pointer px-1 hover:text-[var(--mood-ink)]"
+                aria-label="Delay lyrics by 250ms"
+              >
+                −
+              </button>
+              <span className="tabular-nums">
+                {activeLyrics.offsetMs >= 0 ? '+' : ''}
+                {activeLyrics.offsetMs}MS
+              </span>
+              <button
+                type="button"
+                onClick={() => void setLyricsOffset(activeLyrics.trackId, activeLyrics.offsetMs + 250)}
+                className="cursor-pointer px-1 hover:text-[var(--mood-ink)]"
+                aria-label="Advance lyrics by 250ms"
+              >
+                +
+              </button>
+            </div>
+          ) : null}
         </section>
       ) : null}
 
       {/* Mutually exclusive editorial trays */}
+      {openTray === 'audio' ? (
+        <AudioTray
+          onClose={() => setOpenTray('none')}
+          onOpenLyricsTray={() => setOpenTray('lyrics')}
+        />
+      ) : null}
+
       {openTray === 'lyrics' ? <LyricsTray onClose={() => setOpenTray('none')} /> : null}
 
       {openTray === 'typography' ? (
@@ -549,6 +621,17 @@ export function PlayerMode() {
         </nav>
 
         <div className="flex shrink-0 items-center gap-6 pl-6">
+          <button
+            type="button"
+            onClick={() => setOpenTray((prev) => (prev === 'audio' ? 'none' : 'audio'))}
+            className={`font-mono-ui cursor-pointer border-b pb-1 text-[10px] tracking-[0.2em] transition-colors ${
+              openTray === 'audio'
+                ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+            }`}
+          >
+            AUDIO
+          </button>
           <button
             type="button"
             onClick={() => setOpenTray((prev) => (prev === 'lyrics' ? 'none' : 'lyrics'))}

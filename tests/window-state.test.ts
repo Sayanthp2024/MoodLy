@@ -29,9 +29,25 @@ describe('Electron security & window configuration', () => {
     expect(opts.backgroundColor).toBe('#00000000')
   })
 
+  it('disables background throttling only on Player so audio analysis runs behind Wallpaper Mode', () => {
+    const playerOpts = buildWindowOptions({
+      mode: 'player',
+      preloadPath: 'C:/app/out/preload/index.js',
+      backgroundColor: '#090708'
+    })
+    const floatingOpts = buildWindowOptions({
+      mode: 'floating',
+      preloadPath: 'C:/app/out/preload/index.js',
+      backgroundColor: '#090708'
+    })
+    expect(playerOpts.webPreferences?.backgroundThrottling).toBe(false)
+    expect(floatingOpts.webPreferences?.backgroundThrottling).not.toBe(false)
+  })
+
   it('builds strict production CSP with no unsafe-eval or external origins', () => {
     const csp = buildContentSecurityPolicy(null)
     expect(csp).toContain("script-src 'self'")
+    expect(csp).toContain("media-src 'self' moodly-media:")
     expect(csp).toContain("connect-src 'none'")
     expect(csp).not.toContain('unsafe-eval')
     expect(csp).not.toContain('localhost')

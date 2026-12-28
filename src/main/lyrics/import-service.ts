@@ -62,7 +62,12 @@ export function ingestLyricsContent(
 
 export async function ingestLyricsFromFilePath(
   cache: LyricsCacheRepository,
-  filePath: string
+  filePath: string,
+  options?: {
+    readonly trackId?: string
+    readonly fallbackTitle?: string | null
+    readonly fallbackArtist?: string | null
+  }
 ): Promise<{ readonly document: LyricsDocument; readonly summary: CachedLyricsSummary }> {
   const fileInfo = await stat(filePath)
   if (!fileInfo.isFile()) {
@@ -81,11 +86,28 @@ export async function ingestLyricsFromFilePath(
   }
 
   const rawContent = await readFile(filePath, 'utf8')
-  const fileTitle = basename(filePath, ext).trim() || null
+  const fileTitle = options?.fallbackTitle ?? (basename(filePath, ext).trim() || null)
+
+  if (options?.trackId) {
+    const parsed = parseLyricsAuto(rawContent, {
+      trackId: options.trackId,
+      source: 'local-file',
+      fallbackTitle: fileTitle,
+      fallbackArtist: options.fallbackArtist ?? null,
+      cachedAtMs: Date.now(),
+      expiresAtMs: null
+    })
+    if (parsed.lines.length === 0) {
+      throw new Error('No lyric lines found in sibling LRC file.')
+    }
+    const summary = cache.saveDocument(parsed, rawContent)
+    return { document: parsed, summary }
+  }
 
   return ingestLyricsContent(cache, {
     content: rawContent,
     title: fileTitle,
+    artist: options?.fallbackArtist ?? null,
     source: 'local-file'
   })
 }

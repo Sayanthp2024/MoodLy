@@ -43,7 +43,11 @@ export function buildWindowOptions(params: WindowOptionsParams): BrowserWindowCo
         frame: false,
         backgroundColor: params.backgroundColor,
         autoHideMenuBar: true,
-        webPreferences
+        // Keep the single Web Audio analyzer ticking when Player is minimized or occluded by Wallpaper Mode.
+        webPreferences: {
+          ...webPreferences,
+          backgroundThrottling: false
+        }
       }
 
     case 'floating': {

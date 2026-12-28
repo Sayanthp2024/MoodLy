@@ -60,6 +60,15 @@ export class WindowManager {
     }
   }
 
+  broadcastAudioFeatures(features: import('@shared/index').AudioFeatureSnapshot): void {
+    for (const [mode, win] of this.windows.entries()) {
+      // Player owns the Web Audio analyzer directly; push only to auxiliary modes.
+      if (mode !== 'player' && !win.isDestroyed()) {
+        win.webContents.send(IPC_CHANNELS.AUDIO_FEATURES_CHANGED, features)
+      }
+    }
+  }
+
   applyFloatingConfig(config: FloatingOverlayConfig): void {
     const win = this.windows.get('floating')
     if (!win || win.isDestroyed()) {

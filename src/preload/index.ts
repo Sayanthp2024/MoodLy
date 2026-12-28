@@ -6,9 +6,14 @@ import type {
   LyricsImportFileResult,
   LyricsImportTextInput
 } from '@shared/types/lyrics'
-import type { MoodId } from '@shared/types/mood'
+import type { AudioFeatureSnapshot, MoodId } from '@shared/types/mood'
 import type { AppRuntimeInfo, SharedAppState } from '@shared/types/state'
-import type { PlaybackControlPayload } from '@shared/types/track'
+import type {
+  LocalOpenFileResult,
+  LocalPlaybackSyncPayload,
+  LocalTrackSummary,
+  PlaybackControlPayload
+} from '@shared/types/track'
 import type { TypographyOverrides } from '@shared/types/typography'
 import type { FloatingOverlayConfig, PresentationMode } from '@shared/types/window'
 
@@ -64,6 +69,44 @@ const moodlyApi: MoodlyApi = Object.freeze({
 
   controlPlayback: (payload: PlaybackControlPayload): Promise<SharedAppState> =>
     ipcRenderer.invoke(IPC_CHANNELS.PLAYBACK_CONTROL, payload),
+
+  openLocalAudioFile: (): Promise<{
+    readonly result: LocalOpenFileResult
+    readonly state: SharedAppState
+  }> => ipcRenderer.invoke(IPC_CHANNELS.LOCAL_OPEN_FILE),
+
+  listRecentLocalTracks: (): Promise<readonly LocalTrackSummary[]> =>
+    ipcRenderer.invoke(IPC_CHANNELS.LOCAL_LIST_RECENT),
+
+  loadLocalTrack: (trackId: string): Promise<SharedAppState> =>
+    ipcRenderer.invoke(IPC_CHANNELS.LOCAL_LOAD_TRACK, trackId),
+
+  removeLocalTrack: (
+    trackId: string
+  ): Promise<{ readonly removed: boolean; readonly state: SharedAppState }> =>
+    ipcRenderer.invoke(IPC_CHANNELS.LOCAL_REMOVE_TRACK, trackId),
+
+  clearLocalTrack: (): Promise<SharedAppState> => ipcRenderer.invoke(IPC_CHANNELS.LOCAL_CLEAR_TRACK),
+
+  syncLocalPlayback: (payload: LocalPlaybackSyncPayload): Promise<SharedAppState> =>
+    ipcRenderer.invoke(IPC_CHANNELS.LOCAL_SYNC_PLAYBACK, payload),
+
+  reportLocalDuration: (trackId: string, durationMs: number): Promise<SharedAppState> =>
+    ipcRenderer.invoke(IPC_CHANNELS.LOCAL_REPORT_DURATION, { trackId, durationMs }),
+
+  publishAudioFeatures: (features: AudioFeatureSnapshot): void => {
+    ipcRenderer.send(IPC_CHANNELS.AUDIO_PUBLISH_FEATURES, features)
+  },
+
+  onAudioFeaturesChanged: (listener: (features: AudioFeatureSnapshot) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, features: AudioFeatureSnapshot): void => {
+      listener(features)
+    }
+    ipcRenderer.on(IPC_CHANNELS.AUDIO_FEATURES_CHANGED, handler)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.AUDIO_FEATURES_CHANGED, handler)
+    }
+  },
 
   onStateChanged: (listener: (state: SharedAppState) => void): (() => void) => {
     const handler = (_event: IpcRendererEvent, state: SharedAppState): void => {

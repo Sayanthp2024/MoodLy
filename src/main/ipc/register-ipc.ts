@@ -2,7 +2,11 @@ import { app, dialog, ipcMain } from 'electron'
 import {
   ALLOWED_UNLOCK_SHORTCUT,
   IPC_CHANNELS,
+  LOCAL_AUDIO_EXTENSIONS,
+  validateAudioFeatureSnapshot,
   validateFloatingConfigPatch,
+  validateLocalDurationPayload,
+  validateLocalPlaybackSyncPayload,
   validateLyricsImportText,
   validateLyricsOffsetPayload,
   validateNullableMoodId,
@@ -12,8 +16,10 @@ import {
   validateTypographyPatch,
   validateWindowActionPayload,
   type AppRuntimeInfo,
+  type LocalOpenFileResult,
   type LyricsImportFileResult
 } from '@shared/index'
+import type { LocalMediaRegistry } from '../audio/media-registry'
 import { ingestLyricsContent, ingestLyricsFromFilePath } from '../lyrics/import-service'
 import type { PersistenceContext } from '../persistence'
 import { assertTrustedIpcSender } from '../security/sender-guard'
@@ -23,11 +29,16 @@ import type { WindowManager } from '../windows/window-manager'
 export function registerIpcHandlers(
   stateStore: SharedStateStore,
   windowManager: WindowManager,
-  persistence: PersistenceContext | null
+  persistence: PersistenceContext | null,
+  mediaRegistry: LocalMediaRegistry
 ): void {
   const entryFileUrl = windowManager.getEntryFileUrl()
-  const guard = (event: Electron.IpcMainInvokeEvent): void => {
-    assertTrustedIpcSender(event, entryFileUrl, (id) => windowManager.isKnownWebContents(id))
+  const guard = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): void => {
+    assertTrustedIpcSender(
+      event as Electron.IpcMainInvokeEvent,
+      entryFileUrl,
+      (id) => windowManager.isKnownWebContents(id)
+    )
   }
 
   const requirePersistence = (): PersistenceContext => {
@@ -35,6 +46,31 @@ export function registerIpcHandlers(
       throw new Error('Local SQLite persistence is not initialized.')
     }
     return persistence
+  }
+
+  async function resolveTrackLyrics(
+    trackId: string,
+    audioFilePath: string,
+    title: string,
+    artist: string | null
+  ): Promise<{ lyrics: ReturnType<PersistenceContext['lyricsCache']['getDocument']>; autoLoaded: boolean }> {
+    const ctx = requirePersistence()
+    const siblingLrcPath = await mediaRegistry.discoverSiblingLrcPath(audioFilePath)
+    if (siblingLrcPath) {
+      try {
+        const { document } = await ingestLyricsFromFilePath(ctx.lyricsCache, siblingLrcPath, {
+          trackId,
+          fallbackTitle: title,
+          fallbackArtist: artist
+        })
+        return { lyrics: document, autoLoaded: true }
+      } catch (err) {
+        console.warn('MOODLY skipped unreadable sibling LRC file:', err)
+      }
+    }
+
+    const cached = ctx.lyricsCache.getDocument(trackId)
+    return { lyrics: cached, autoLoaded: false }
   }
 
   ipcMain.handle(IPC_CHANNELS.APP_GET_INFO, (event): AppRuntimeInfo => {
@@ -128,7 +164,22 @@ export function registerIpcHandlers(
       return { result, state: stateStore.getSnapshot() }
     }
 
-    const { document, summary } = await ingestLyricsFromFilePath(ctx.lyricsCache, selectedPath)
+    const activeLocalTrack =
+      stateStore.getSnapshot().playback.source === 'local'
+        ? stateStore.getSnapshot().playback.track
+        : null
+
+    const { document, summary } = await ingestLyricsFromFilePath(
+      ctx.lyricsCache,
+      selectedPath,
+      activeLocalTrack
+        ? {
+            trackId: activeLocalTrack.id,
+            fallbackTitle: activeLocalTrack.title,
+            fallbackArtist: activeLocalTrack.artists[0] ?? null
+          }
+        : undefined
+    )
     ctx.preferences.saveActiveLyricsTrackId(document.trackId)
     const state = stateStore.setActiveLyrics(document)
     return {
@@ -196,5 +247,153 @@ export function registerIpcHandlers(
     guard(event)
     const payload = validatePlaybackControlPayload(rawPayload)
     return stateStore.controlPlayback(payload)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.LOCAL_OPEN_FILE, async (event) => {
+    guard(event)
+    const ctx = requirePersistence()
+    const parentWindow = windowManager.getWindow('player') ?? undefined
+
+    const dialogOptions: Electron.OpenDialogOptions = {
+      title: 'Open Local Audio File',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Audio Files', extensions: [...LOCAL_AUDIO_EXTENSIONS] },
+        { name: 'MP3 Audio', extensions: ['mp3'] },
+        { name: 'FLAC Lossless', extensions: ['flac'] },
+        { name: 'WAV Audio', extensions: ['wav'] },
+        { name: 'M4A Audio', extensions: ['m4a'] },
+        { name: 'OGG Audio', extensions: ['ogg'] }
+      ]
+    }
+
+    const selection = parentWindow
+      ? await dialog.showOpenDialog(parentWindow, dialogOptions)
+      : await dialog.showOpenDialog(dialogOptions)
+
+    const selectedPath = selection.canceled ? undefined : selection.filePaths[0]
+    if (!selectedPath) {
+      const result: LocalOpenFileResult = { status: 'cancelled' }
+      return { result, state: stateStore.getSnapshot() }
+    }
+
+    const { track, filePath, format } = await mediaRegistry.registerFile(selectedPath)
+    ctx.tracks.upsertLocalTrack({
+      id: track.id,
+      title: track.title,
+      artists: track.artists,
+      album: track.album,
+      durationMs: track.durationMs,
+      localPath: filePath,
+      localFormat: format
+    })
+
+    const { lyrics, autoLoaded } = await resolveTrackLyrics(
+      track.id,
+      filePath,
+      track.title,
+      track.artists[0] ?? null
+    )
+    if (lyrics) {
+      ctx.preferences.saveActiveLyricsTrackId(lyrics.trackId)
+    }
+
+    const state = stateStore.setActiveLocalTrack(track, lyrics)
+    return {
+      result: {
+        status: 'opened',
+        track,
+        autoLoadedSiblingLrc: autoLoaded
+      } satisfies LocalOpenFileResult,
+      state
+    }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.LOCAL_LIST_RECENT, (event) => {
+    guard(event)
+    const ctx = requirePersistence()
+    return ctx.tracks.listRecentLocalTracks()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.LOCAL_LOAD_TRACK, async (event, rawTrackId: unknown) => {
+    guard(event)
+    const ctx = requirePersistence()
+    const trackId = validateTrackId(rawTrackId)
+    const record = ctx.tracks.getLocalTrackRecord(trackId)
+    if (!record) {
+      throw new Error('Requested local track was not found in the library.')
+    }
+
+    const { track } = await mediaRegistry.registerFile(record.localPath, {
+      trackId: record.id,
+      title: record.title,
+      artists: record.artists,
+      album: record.album,
+      durationMs: record.durationMs
+    })
+    ctx.tracks.upsertLocalTrack({
+      id: track.id,
+      title: track.title,
+      artists: track.artists,
+      album: track.album,
+      durationMs: track.durationMs,
+      localPath: record.localPath,
+      localFormat: record.localFormat
+    })
+
+    const { lyrics } = await resolveTrackLyrics(
+      track.id,
+      record.localPath,
+      track.title,
+      track.artists[0] ?? null
+    )
+    if (lyrics) {
+      ctx.preferences.saveActiveLyricsTrackId(lyrics.trackId)
+    }
+
+    return stateStore.setActiveLocalTrack(track, lyrics)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.LOCAL_REMOVE_TRACK, (event, rawTrackId: unknown) => {
+    guard(event)
+    const ctx = requirePersistence()
+    const trackId = validateTrackId(rawTrackId)
+    const removed = ctx.tracks.removeLocalTrack(trackId)
+    const currentTrackId = stateStore.getSnapshot().playback.track?.id
+    if (removed && currentTrackId === trackId) {
+      return { removed, state: stateStore.clearLocalTrack() }
+    }
+    return { removed, state: stateStore.getSnapshot() }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.LOCAL_CLEAR_TRACK, (event) => {
+    guard(event)
+    return stateStore.clearLocalTrack()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.LOCAL_SYNC_PLAYBACK, (event, rawPayload: unknown) => {
+    guard(event)
+    const payload = validateLocalPlaybackSyncPayload(rawPayload)
+    if (payload.durationMs > 0) {
+      persistence?.tracks.updateDuration(payload.trackId, payload.durationMs)
+    }
+    return stateStore.syncLocalPlayback(payload)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.LOCAL_REPORT_DURATION, (event, rawPayload: unknown) => {
+    guard(event)
+    const { trackId, durationMs } = validateLocalDurationPayload(rawPayload)
+    persistence?.tracks.updateDuration(trackId, durationMs)
+    return stateStore.updateLocalDuration(trackId, durationMs)
+  })
+
+  ipcMain.on(IPC_CHANNELS.AUDIO_PUBLISH_FEATURES, (event, rawFeatures: unknown) => {
+    try {
+      guard(event)
+      const features = validateAudioFeatureSnapshot(rawFeatures)
+      windowManager.broadcastAudioFeatures(features)
+    } catch {
+      // Drop malformed or unauthorized feature telemetry silently.
+    }
   })
 }

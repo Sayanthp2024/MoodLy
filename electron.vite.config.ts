@@ -9,7 +9,7 @@ const PROD_CSP = [
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self'",
   "img-src 'self' data:",
-  "media-src 'self'",
+  "media-src 'self' moodly-media:",
   "connect-src 'none'",
   "base-uri 'none'",
   "form-action 'none'"
@@ -22,7 +22,7 @@ const DEV_CSP = [
   "font-src 'self' http://localhost:* http://127.0.0.1:* data:",
   "img-src 'self' http://localhost:* http://127.0.0.1:* data:",
   "connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*",
-  "media-src 'self'",
+  "media-src 'self' moodly-media:",
   "base-uri 'none'",
   "form-action 'none'"
 ].join('; ')
