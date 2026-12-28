@@ -1,17 +1,23 @@
 import { MAX_LYRICS_TEXT_BYTES } from '../constants/ipc-channels'
 import type { LyricsImportTextInput } from '../types/lyrics'
 import { MOOD_IDS, type AudioFeatureSnapshot, type MoodId } from '../types/mood'
+import type { SpotifyConfigInput } from '../types/spotify'
 import type {
   LocalPlaybackSyncPayload,
   PlaybackControlPayload,
   PlaybackStatus
 } from '../types/track'
-import type { TypographyOverrides } from '../types/typography'
+import {
+  VISUAL_EFFECT_MODES,
+  type TypographyOverrides,
+  type VisualEffectMode
+} from '../types/typography'
 import { PRESENTATION_MODES, type FloatingOverlayConfig, type PresentationMode } from '../types/window'
 import type { WindowAction } from '../types/ipc'
 
 const MOOD_SET = new Set<string>(MOOD_IDS)
 const MODE_SET = new Set<string>(PRESENTATION_MODES)
+const VISUAL_EFFECT_SET = new Set<string>(VISUAL_EFFECT_MODES)
 const WINDOW_ACTIONS = new Set<string>(['minimize', 'toggle-maximize', 'close'])
 
 export class IpcValidationError extends Error {
@@ -71,6 +77,20 @@ export function validateNullableMoodId(value: unknown): MoodId | null {
   return validateMoodId(value)
 }
 
+export function validateAutoMoodCandidatePayload(value: unknown): {
+  moodId: MoodId | null
+  confidence: number
+} {
+  if (!isPlainObject(value)) {
+    throw new IpcValidationError('Auto mood candidate payload must be a plain object')
+  }
+  assertAllowedKeys(value, ['moodId', 'confidence'], 'AutoMoodCandidatePayload')
+  return {
+    moodId: validateNullableMoodId(value['moodId']),
+    confidence: assertFiniteNumberInRange(value['confidence'], 0, 1, 'confidence')
+  }
+}
+
 export function validatePresentationMode(value: unknown): PresentationMode {
   if (typeof value !== 'string' || !MODE_SET.has(value)) {
     throw new IpcValidationError(`Invalid presentation mode: ${String(value)}`)
@@ -112,7 +132,15 @@ export function validateTypographyPatch(value: unknown): Partial<TypographyOverr
   }
   assertAllowedKeys(
     value,
-    ['weight', 'trackingOffsetEm', 'scale', 'useExperimentalFace', 'italic'],
+    [
+      'weight',
+      'trackingOffsetEm',
+      'scale',
+      'useExperimentalFace',
+      'italic',
+      'ambienceEnabled',
+      'visualEffect'
+    ],
     'TypographyPatch'
   )
 
@@ -121,6 +149,8 @@ export function validateTypographyPatch(value: unknown): Partial<TypographyOverr
   let scale: number | undefined
   let useExperimentalFace: boolean | undefined
   let italic: boolean | undefined
+  let ambienceEnabled: boolean | undefined
+  let visualEffect: VisualEffectMode | undefined
 
   if ('weight' in value) {
     if (value['weight'] === null) {
@@ -146,13 +176,25 @@ export function validateTypographyPatch(value: unknown): Partial<TypographyOverr
   if ('italic' in value) {
     italic = validateBoolean(value['italic'], 'italic')
   }
+  if ('ambienceEnabled' in value) {
+    ambienceEnabled = validateBoolean(value['ambienceEnabled'], 'ambienceEnabled')
+  }
+  if ('visualEffect' in value) {
+    const rawEffect = value['visualEffect']
+    if (typeof rawEffect !== 'string' || !VISUAL_EFFECT_SET.has(rawEffect)) {
+      throw new IpcValidationError(`Invalid visual effect mode: ${String(rawEffect)}`)
+    }
+    visualEffect = rawEffect as VisualEffectMode
+  }
 
   return {
     ...(weight !== undefined ? { weight } : {}),
     ...(trackingOffsetEm !== undefined ? { trackingOffsetEm } : {}),
     ...(scale !== undefined ? { scale } : {}),
     ...(useExperimentalFace !== undefined ? { useExperimentalFace } : {}),
-    ...(italic !== undefined ? { italic } : {})
+    ...(italic !== undefined ? { italic } : {}),
+    ...(ambienceEnabled !== undefined ? { ambienceEnabled } : {}),
+    ...(visualEffect !== undefined ? { visualEffect } : {})
   }
 }
 
@@ -400,5 +442,33 @@ export function validateAudioFeatureSnapshot(value: unknown): AudioFeatureSnapsh
     capturedAtMs: Math.round(
       assertFiniteNumberInRange(value['capturedAtMs'], 0, Number.MAX_SAFE_INTEGER, 'capturedAtMs')
     )
+  }
+}
+
+export function validateSpotifyConfigInput(value: unknown): SpotifyConfigInput {
+  if (!isPlainObject(value)) {
+    throw new IpcValidationError('Spotify configuration must be a plain object')
+  }
+  assertAllowedKeys(value, ['clientId', 'redirectPort'], 'SpotifyConfigInput')
+
+  const rawClientId = value['clientId']
+  if (typeof rawClientId !== 'string') {
+    throw new IpcValidationError('Spotify Client ID must be a string')
+  }
+  const clientId = rawClientId.trim()
+  if (clientId.length > 0 && !/^[A-Za-z0-9]{16,64}$/.test(clientId)) {
+    throw new IpcValidationError('Spotify Client ID must be 16–64 alphanumeric characters')
+  }
+
+  let redirectPort: number | undefined
+  if ('redirectPort' in value && value['redirectPort'] !== undefined) {
+    redirectPort = Math.round(
+      assertFiniteNumberInRange(value['redirectPort'], 1024, 65535, 'redirectPort')
+    )
+  }
+
+  return {
+    clientId,
+    ...(redirectPort !== undefined ? { redirectPort } : {})
   }
 }

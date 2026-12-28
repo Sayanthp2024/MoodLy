@@ -4,6 +4,8 @@ import {
   IPC_CHANNELS,
   LOCAL_AUDIO_EXTENSIONS,
   validateAudioFeatureSnapshot,
+  validateAutoMoodCandidatePayload,
+  validateBoolean,
   validateFloatingConfigPatch,
   validateLocalDurationPayload,
   validateLocalPlaybackSyncPayload,
@@ -12,6 +14,7 @@ import {
   validateNullableMoodId,
   validatePlaybackControlPayload,
   validateSetModeOpenPayload,
+  validateSpotifyConfigInput,
   validateTrackId,
   validateTypographyPatch,
   validateWindowActionPayload,
@@ -22,7 +25,11 @@ import {
 import type { LocalMediaRegistry } from '../audio/media-registry'
 import { ingestLyricsContent, ingestLyricsFromFilePath } from '../lyrics/import-service'
 import type { PersistenceContext } from '../persistence'
+import { armSystemAudioLoopback, clearSystemAudioLoopbackArm } from '../security/policies'
 import { assertTrustedIpcSender } from '../security/sender-guard'
+import type { AutoLyricsService } from '../lyrics/auto-lyrics-service'
+import type { SpotifyService } from '../spotify/spotify-service'
+import type { WindowsMediaSessionService } from '../system-media/smtc-service'
 import type { SharedStateStore } from '../state/shared-state'
 import type { WindowManager } from '../windows/window-manager'
 
@@ -30,7 +37,10 @@ export function registerIpcHandlers(
   stateStore: SharedStateStore,
   windowManager: WindowManager,
   persistence: PersistenceContext | null,
-  mediaRegistry: LocalMediaRegistry
+  mediaRegistry: LocalMediaRegistry,
+  spotifyService: SpotifyService | null,
+  smtcService: WindowsMediaSessionService,
+  autoLyricsService: AutoLyricsService
 ): void {
   const entryFileUrl = windowManager.getEntryFileUrl()
   const guard = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): void => {
@@ -96,7 +106,22 @@ export function registerIpcHandlers(
     guard(event)
     const moodId = validateNullableMoodId(rawMoodId)
     persistence?.preferences.saveManualMood(moodId)
+    const activeTrackId =
+      stateStore.getSnapshot().playback.track?.id ?? stateStore.getSnapshot().lyrics?.trackId ?? null
+    if (activeTrackId && persistence) {
+      if (moodId !== null) {
+        persistence.moodOverrides.setTrackMoodOverride(activeTrackId, moodId)
+      } else {
+        persistence.moodOverrides.clearTrackMoodOverride(activeTrackId)
+      }
+    }
     return stateStore.setManualMood(moodId)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.MOOD_SET_AUTO_CANDIDATE, (event, rawPayload: unknown) => {
+    guard(event)
+    const { moodId, confidence } = validateAutoMoodCandidatePayload(rawPayload)
+    return stateStore.setAutoMoodCandidate(moodId, confidence)
   })
 
   ipcMain.handle(IPC_CHANNELS.TYPOGRAPHY_UPDATE, (event, rawPatch: unknown) => {
@@ -164,19 +189,24 @@ export function registerIpcHandlers(
       return { result, state: stateStore.getSnapshot() }
     }
 
-    const activeLocalTrack =
-      stateStore.getSnapshot().playback.source === 'local'
-        ? stateStore.getSnapshot().playback.track
+    const activeTrack = stateStore.getSnapshot().playback.track
+    const activeSource = stateStore.getSnapshot().playback.source
+    const attachTrack =
+      (activeSource === 'local' ||
+        activeSource === 'spotify' ||
+        activeSource === 'system-media') &&
+      activeTrack
+        ? activeTrack
         : null
 
     const { document, summary } = await ingestLyricsFromFilePath(
       ctx.lyricsCache,
       selectedPath,
-      activeLocalTrack
+      attachTrack
         ? {
-            trackId: activeLocalTrack.id,
-            fallbackTitle: activeLocalTrack.title,
-            fallbackArtist: activeLocalTrack.artists[0] ?? null
+            trackId: attachTrack.id,
+            fallbackTitle: attachTrack.title,
+            fallbackArtist: attachTrack.artists[0] ?? null
           }
         : undefined
     )
@@ -243,9 +273,35 @@ export function registerIpcHandlers(
     return stateStore.setActiveLyrics(null)
   })
 
-  ipcMain.handle(IPC_CHANNELS.PLAYBACK_CONTROL, (event, rawPayload: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.LYRICS_GET_LOOKUP_STATUS, (event) => {
+    guard(event)
+    return autoLyricsService.getStatus()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.LYRICS_SET_AUTO_FETCH, (event, rawEnabled: unknown) => {
+    guard(event)
+    const enabled = validateBoolean(rawEnabled, 'enabled')
+    return autoLyricsService.setEnabled(enabled)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.LYRICS_FETCH_ONLINE, async (event) => {
+    guard(event)
+    const status = await autoLyricsService.fetchForActiveTrack()
+    return { status, state: stateStore.getSnapshot() }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PLAYBACK_CONTROL, async (event, rawPayload: unknown) => {
     guard(event)
     const payload = validatePlaybackControlPayload(rawPayload)
+    const currentSource = stateStore.getSnapshot().playback.source
+    if (currentSource === 'spotify' && spotifyService) {
+      await spotifyService.controlPlayback(payload)
+      return stateStore.getSnapshot()
+    }
+    if (currentSource === 'system-media') {
+      await smtcService.controlPlayback(payload)
+      return stateStore.getSnapshot()
+    }
     return stateStore.controlPlayback(payload)
   })
 
@@ -298,6 +354,11 @@ export function registerIpcHandlers(
       ctx.preferences.saveActiveLyricsTrackId(lyrics.trackId)
     }
 
+    spotifyService?.pausePolling()
+    const savedOverride = ctx.moodOverrides.getTrackMoodOverride(track.id)
+    if (savedOverride !== null) {
+      stateStore.setManualMood(savedOverride)
+    }
     const state = stateStore.setActiveLocalTrack(track, lyrics)
     return {
       result: {
@@ -351,6 +412,11 @@ export function registerIpcHandlers(
       ctx.preferences.saveActiveLyricsTrackId(lyrics.trackId)
     }
 
+    spotifyService?.pausePolling()
+    const savedOverride = ctx.moodOverrides.getTrackMoodOverride(track.id)
+    if (savedOverride !== null) {
+      stateStore.setManualMood(savedOverride)
+    }
     return stateStore.setActiveLocalTrack(track, lyrics)
   })
 
@@ -395,5 +461,83 @@ export function registerIpcHandlers(
     } catch {
       // Drop malformed or unauthorized feature telemetry silently.
     }
+  })
+
+  const requireSpotify = (): SpotifyService => {
+    if (!spotifyService) {
+      throw new Error('Spotify integration requires local SQLite persistence to be active.')
+    }
+    return spotifyService
+  }
+
+  ipcMain.handle(IPC_CHANNELS.SPOTIFY_GET_STATUS, (event) => {
+    guard(event)
+    return requireSpotify().getStatus()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SPOTIFY_CONFIGURE, (event, rawInput: unknown) => {
+    guard(event)
+    const input = validateSpotifyConfigInput(rawInput)
+    return requireSpotify().configure(input)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SPOTIFY_CONNECT, async (event) => {
+    guard(event)
+    return requireSpotify().connect()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SPOTIFY_CANCEL_CONNECT, (event) => {
+    guard(event)
+    return requireSpotify().cancelConnect()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SPOTIFY_DISCONNECT, (event) => {
+    guard(event)
+    const status = requireSpotify().disconnect()
+    return { status, state: stateStore.getSnapshot() }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SPOTIFY_POLL_NOW, async (event) => {
+    guard(event)
+    const svc = requireSpotify()
+    svc.resumePollingIfConnected()
+    await svc.pollNow()
+    return stateStore.getSnapshot()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SMTC_GET_STATUS, (event) => {
+    guard(event)
+    return smtcService.getStatus()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SMTC_SET_ENABLED, (event, rawEnabled: unknown) => {
+    guard(event)
+    const enabled = validateBoolean(rawEnabled, 'enabled')
+    const status = smtcService.setEnabled(enabled)
+    return { status, state: stateStore.getSnapshot() }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SMTC_POLL_NOW, async (event) => {
+    guard(event)
+    if (stateStore.getSnapshot().playback.source === 'local') {
+      stateStore.clearLocalTrack()
+    }
+    smtcService.resumeIfEnabled()
+    await smtcService.pollNow()
+    return stateStore.getSnapshot()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SYSTEM_AUDIO_SET_BEAT_SYNC, (event, rawEnabled: unknown) => {
+    guard(event)
+    const enabled = validateBoolean(rawEnabled, 'enabled')
+    if (enabled && process.platform !== 'win32') {
+      throw new Error('System audio beat sync is only supported on Windows.')
+    }
+    if (enabled) {
+      armSystemAudioLoopback()
+    } else {
+      clearSystemAudioLoopbackArm()
+    }
+    return stateStore.setSystemAudioBeatSync(enabled)
   })
 }

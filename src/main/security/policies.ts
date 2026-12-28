@@ -4,6 +4,23 @@ import { buildContentSecurityPolicy, isTrustedNavigationUrl as checkTrustedUrl }
 export { buildContentSecurityPolicy } from './csp'
 
 const DEV_RENDERER_URL = process.env['ELECTRON_RENDERER_URL']
+let loopbackArmedUntilMs = 0
+
+/**
+ * Arms a single-use, 10-second grant for Windows WASAPI loopback audio capture.
+ * Called strictly from a validated IPC handler after explicit user opt-in.
+ */
+export function armSystemAudioLoopback(): void {
+  if (process.platform !== 'win32') {
+    loopbackArmedUntilMs = 0
+    return
+  }
+  loopbackArmedUntilMs = Date.now() + 10_000
+}
+
+export function clearSystemAudioLoopbackArm(): void {
+  loopbackArmedUntilMs = 0
+}
 
 function getDevOrigin(): string | null {
   if (!DEV_RENDERER_URL || app.isPackaged) {
@@ -38,6 +55,45 @@ export function configureSessionSecurity(targetSession: Session): void {
 
 export function installDefaultSessionSecurity(): void {
   configureSessionSecurity(session.defaultSession)
+}
+
+/**
+ * Installs strictly scoped security handlers solely for opt-in Windows audio-only
+ * WASAPI loopback beat analysis. Video capture, screen capture, mic, camera, and
+ * all other permissions remain unconditionally denied.
+ */
+export function installSystemAudioLoopbackHandler(prodEntryFileUrl: string): void {
+  const targetSession = session.defaultSession
+
+  targetSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
+    const isWin = process.platform === 'win32'
+    const isArmed = Date.now() <= loopbackArmedUntilMs
+    const requestingUrl = details?.requestingUrl ?? ''
+    const isTrusted = requestingUrl.length > 0 && isTrustedNavigationUrl(requestingUrl, prodEntryFileUrl)
+
+    if (isWin && isArmed && permission === 'display-capture' && isTrusted) {
+      callback(true)
+      return
+    }
+    callback(false)
+  })
+
+  targetSession.setDisplayMediaRequestHandler((request, callback) => {
+    const isWin = process.platform === 'win32'
+    const isArmed = Date.now() <= loopbackArmedUntilMs
+    const frameUrl = request.frame?.url ?? ''
+    const isTrusted = frameUrl.length > 0 && isTrustedNavigationUrl(frameUrl, prodEntryFileUrl)
+
+    // Strictly audio-only loopback — never grant video or screen sources.
+    if (!isWin || !isArmed || !request.audioRequested || request.videoRequested || !isTrusted) {
+      callback(null)
+      return
+    }
+
+    // Consume the one-shot arm immediately so no background script can reuse it.
+    loopbackArmedUntilMs = 0
+    callback({ audio: 'loopback' })
+  })
 }
 
 export function hardenWindowWebContents(win: BrowserWindow, prodEntryFileUrl: string): void {

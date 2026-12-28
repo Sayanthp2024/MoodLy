@@ -1,14 +1,30 @@
-import { useEffect, useState, type CSSProperties } from 'react'
-import { formatTimestampMs, MOOD_LIST, MOOD_PROFILES, type MoodId } from '@shared/index'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import {
+  detectLyricalEmphasis,
+  formatTimestampMs,
+  MOOD_LIST,
+  MOOD_PROFILES,
+  type MoodId
+} from '@shared/index'
+import { animateLyricEntrance } from '../../animation'
 import { AudioTray } from '../../components/AudioTray'
 import { LyricsTray } from '../../components/LyricsTray'
+import { MoodAmbienceCanvas } from '../../components/MoodAmbienceCanvas'
+import { SpotifyTray } from '../../components/SpotifyTray'
 import { StageAtmosphere } from '../../components/StageAtmosphere'
-import { useLocalAudioController } from '../../integrations'
+import { useLocalAudioController, useSystemAudioBeatListener } from '../../integrations'
 import { useSyncedLyrics } from '../../lyrics'
+import { useAutoMoodEngine } from '../../mood/useAutoMoodEngine'
 import { useMoodlyStore } from '../../store/useMoodlyStore'
 import { computeTypographyStyle, moodToCssVariables } from '../../typography'
 
-type OpenTray = 'none' | 'audio' | 'lyrics' | 'typography'
+type OpenTray = 'none' | 'audio' | 'spotify' | 'lyrics' | 'effects' | 'typography'
+
+const EFFECT_DESCRIPTIONS = {
+  cinema: 'MOOD-MATCHED FILM ATMOSPHERE',
+  gamer: 'NEON CYBER GRID · RGB SPLIT · DIAMOND BEAT HUD',
+  cartoon: 'SPEED LINES · HALFTONE · CEL-SHADED POP'
+} as const
 
 function CaptionButton({
   label,
@@ -39,15 +55,22 @@ function CaptionButton({
 
 export function PlayerMode() {
   useLocalAudioController()
+  useSystemAudioBeatListener()
+  useAutoMoodEngine()
 
+  const leadRef = useRef<HTMLHeadingElement | null>(null)
+  const echoRef = useRef<HTMLParagraphElement | null>(null)
   const [openTray, setOpenTray] = useState<OpenTray>('none')
   const shared = useMoodlyStore((s) => s.shared)
   const appInfo = useMoodlyStore((s) => s.appInfo)
   const ipcError = useMoodlyStore((s) => s.ipcError)
   const audioFeatures = useMoodlyStore((s) => s.audioFeatures)
+  const lyricsLookupStatus = useMoodlyStore((s) => s.lyricsLookupStatus)
+  const fetchLyricsOnlineNow = useMoodlyStore((s) => s.fetchLyricsOnlineNow)
   const setManualMood = useMoodlyStore((s) => s.setManualMood)
   const updateTypography = useMoodlyStore((s) => s.updateTypography)
   const resetTypography = useMoodlyStore((s) => s.resetTypography)
+  const setSystemAudioBeatSync = useMoodlyStore((s) => s.setSystemAudioBeatSync)
   const updateFloatingConfig = useMoodlyStore((s) => s.updateFloatingConfig)
   const setPresentationModeOpen = useMoodlyStore((s) => s.setPresentationModeOpen)
   const performWindowAction = useMoodlyStore((s) => s.performWindowAction)
@@ -57,10 +80,14 @@ export function PlayerMode() {
   const { document: activeLyrics, positionMs, frame, isPlaying } = useSyncedLyrics()
 
   const isLocalActive = shared.playback.source === 'local' && shared.playback.track !== null
-  const activeTrack = isLocalActive ? shared.playback.track : null
+  const isSpotifyActive = shared.playback.source === 'spotify' && shared.playback.track !== null
+  const isSystemMediaActive =
+    shared.playback.source === 'system-media' && shared.playback.track !== null
+  const activeTrack =
+    isLocalActive || isSpotifyActive || isSystemMediaActive ? shared.playback.track : null
   const isLrcActive = activeLyrics?.format === 'lrc'
   const isPlainActive = activeLyrics?.format === 'plain'
-  const canTransport = isLocalActive || isLrcActive
+  const canTransport = isLocalActive || isSpotifyActive || isSystemMediaActive || isLrcActive
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -87,11 +114,34 @@ export function PlayerMode() {
 
   const activeMoodId: MoodId = shared.mood.moodId
   const profile = MOOD_PROFILES[activeMoodId]
-  const typeStyle = computeTypographyStyle(activeMoodId, shared.typography, 'steady')
+  const currentLeadText = isLrcActive
+    ? frame.activeLine?.text ?? ''
+    : activeTrack
+      ? activeTrack.title
+      : profile.specimen.leadLine
+  // Derive typographic emphasis strictly from lyric structure so live audio never snaps font-size mid-line.
+  const emphasis = detectLyricalEmphasis(currentLeadText, 0)
+  const emphasisRef = useRef(emphasis)
+  emphasisRef.current = emphasis
+  const energyRef = useRef(isLocalActive ? audioFeatures.energy : 0)
+  energyRef.current = isLocalActive ? audioFeatures.energy : 0
+  const typeStyle = computeTypographyStyle(activeMoodId, shared.typography, emphasis)
   const echoStyle = computeTypographyStyle(activeMoodId, shared.typography, 'whisper')
   const rootVars = moodToCssVariables(activeMoodId) as CSSProperties
 
-  const energyScaleBoost = isLocalActive && isPlaying ? 1 + audioFeatures.transientStrength * 0.028 : 1
+  const cueAnimationKey = isLrcActive
+    ? frame.activeLine?.id ?? `gap-${frame.activeIndex}`
+    : activeTrack
+      ? activeTrack.id
+      : `${activeMoodId}-${typeStyle.isExperimentalOverride ? 'syne' : 'mood'}`
+
+  useEffect(() => {
+    return animateLyricEntrance(leadRef.current, echoRef.current, {
+      moodId: activeMoodId,
+      emphasis: emphasisRef.current,
+      audioEnergy: energyRef.current
+    })
+  }, [cueAnimationKey, activeMoodId])
 
   const leadInlineStyle: CSSProperties = {
     fontFamily: typeStyle.cssFontFamily,
@@ -101,10 +151,10 @@ export function PlayerMode() {
     letterSpacing: `${typeStyle.letterSpacingEm}em`,
     lineHeight: typeStyle.lineHeight,
     textTransform: typeStyle.textTransform,
-    fontSize: `calc(clamp(2.8rem, 7.6vw, 6.8rem) * ${typeStyle.scale * energyScaleBoost})`,
+    fontSize: `calc(clamp(2.8rem, 7.6vw, 6.8rem) * ${typeStyle.scale})`,
     color: 'var(--mood-ink)',
     transition:
-      'font-size 180ms var(--mood-ease), letter-spacing 360ms var(--mood-ease), color 700ms var(--mood-ease)'
+      'font-size 360ms var(--mood-ease), letter-spacing 360ms var(--mood-ease), color 700ms var(--mood-ease)'
   }
 
   const echoInlineStyle: CSSProperties = {
@@ -131,15 +181,37 @@ export function PlayerMode() {
       ? `${activeLyrics.title ?? 'UNTITLED'}${activeLyrics.artist ? ` — ${activeLyrics.artist}` : ''}`.toUpperCase()
       : profile.motion.name.toUpperCase()
 
-  const sourceBadge = isLocalActive
-    ? `LOCAL · ${activeTrack?.localFormat?.toUpperCase() ?? 'AUDIO'}${
-        audioFeatures.bpm !== null ? ` · ${audioFeatures.bpm} BPM` : ''
-      }`
-    : isLrcActive
-      ? 'LRC PREVIEW CLOCK'
-      : isPlainActive
-        ? 'PLAIN TEXT · UNSYNCED'
-        : shared.mood.source.toUpperCase()
+  const activeEffect = shared.typography.visualEffect
+  const leadEffectClass =
+    activeEffect === 'gamer'
+      ? 'moodly-effect-gamer'
+      : activeEffect === 'cartoon'
+        ? 'moodly-effect-cartoon'
+        : ''
+  const echoEffectClass =
+    activeEffect === 'gamer'
+      ? 'moodly-effect-gamer-echo'
+      : activeEffect === 'cartoon'
+        ? 'moodly-effect-cartoon-echo'
+        : ''
+
+  const systemMediaStatus = useMoodlyStore((s) => s.systemMediaStatus)
+
+  const sourceBadge = isSystemMediaActive
+    ? `${(systemMediaStatus.sourceLabel ?? 'LIVE').toUpperCase()} · ${isPlaying ? 'PLAYING' : 'PAUSED'}`
+    : isSpotifyActive
+      ? `SPOTIFY · ${isPlaying ? 'PLAYING' : 'PAUSED'}`
+      : isLocalActive
+        ? `LOCAL · ${activeTrack?.localFormat?.toUpperCase() ?? 'AUDIO'}${
+            audioFeatures.bpm !== null ? ` · ${audioFeatures.bpm} BPM` : ''
+          }`
+        : isLrcActive
+          ? 'LRC PREVIEW CLOCK'
+          : isPlainActive
+            ? 'PLAIN TEXT · UNSYNCED'
+            : shared.mood.source === 'auto-fused'
+              ? `AUTO · ${Math.round(shared.mood.autoConfidence * 100)}%`
+              : shared.mood.source.toUpperCase()
 
   return (
     <div
@@ -147,15 +219,34 @@ export function PlayerMode() {
       className="relative flex h-full w-full flex-col overflow-hidden bg-[var(--mood-bg)] text-[var(--mood-ink)] transition-colors duration-700"
     >
       <StageAtmosphere variant="player" />
+      {shared.typography.ambienceEnabled ? (
+        <MoodAmbienceCanvas
+          moodId={activeMoodId}
+          variant="player"
+          visualEffect={activeEffect}
+        />
+      ) : null}
+      {activeEffect === 'gamer' ? (
+        <>
+          <div className="moodly-gamer-scanlines pointer-events-none absolute inset-0 z-[5]" aria-hidden="true" />
+          <div className="pointer-events-none absolute left-5 top-14 z-10 h-5 w-5 border-l-2 border-t-2 border-[#00f0ff]/65" aria-hidden="true" />
+          <div className="pointer-events-none absolute right-5 top-14 z-10 h-5 w-5 border-r-2 border-t-2 border-[#ff2e93]/65" aria-hidden="true" />
+          <div className="pointer-events-none absolute bottom-16 left-5 z-10 h-5 w-5 border-b-2 border-l-2 border-[#ff2e93]/65" aria-hidden="true" />
+          <div className="pointer-events-none absolute bottom-16 right-5 z-10 h-5 w-5 border-b-2 border-r-2 border-[#00f0ff]/65" aria-hidden="true" />
+        </>
+      ) : null}
+      {activeEffect === 'cartoon' ? (
+        <div className="moodly-cartoon-halftone pointer-events-none absolute inset-0 z-[5]" aria-hidden="true" />
+      ) : null}
 
       {/* Ultra-minimal frameless drag chrome */}
-      <header className="app-drag relative z-20 flex h-12 shrink-0 items-center justify-between border-b border-white/[0.07] pl-6 pr-2">
+      <header className="app-drag relative z-20 flex h-12 shrink-0 items-center justify-between border-b border-white/[0.07] bg-[var(--mood-bg)]/88 pl-6 pr-2">
         <div className="flex items-baseline gap-4">
           <span className="font-wordmark text-[15px] font-extrabold tracking-[0.14em] text-[var(--mood-ink)]">
             MOODLY
           </span>
           <span className="font-mono-ui text-[10px] tracking-[0.2em] text-[var(--mood-muted)]">
-            STAGE 03 · AUDIO
+            STAGE 05 · MOTION
           </span>
         </div>
 
@@ -227,6 +318,13 @@ export function PlayerMode() {
       <main className="relative z-10 flex min-h-0 flex-1 flex-col justify-between px-10 pb-6 pt-7 md:px-16">
         <div className="flex items-center justify-between gap-4">
           <div className="font-mono-ui flex min-w-0 items-center gap-3 text-[10px] tracking-[0.22em] text-[var(--mood-muted)]">
+            {activeTrack?.artworkUrl ? (
+              <img
+                src={activeTrack.artworkUrl}
+                alt={activeTrack.album ?? activeTrack.title}
+                className="h-9 w-9 shrink-0 border border-white/[0.14] object-cover"
+              />
+            ) : null}
             <span className="text-[var(--mood-accent)]">{profile.index} / 06</span>
             <span>·</span>
             <span>{profile.label.toUpperCase()}</span>
@@ -257,8 +355,9 @@ export function PlayerMode() {
 
             {frame.activeLine ? (
               <h1
+                ref={leadRef}
                 key={frame.activeLine.id}
-                className="moodly-stage-enter m-0 text-balance"
+                className={`m-0 text-balance ${leadEffectClass}`}
                 style={leadInlineStyle}
               >
                 {frame.activeLine.text}
@@ -280,7 +379,7 @@ export function PlayerMode() {
             </div>
 
             {frame.nextLine ? (
-              <p className="moodly-echo-enter mt-5 max-w-[40ch]" style={echoInlineStyle}>
+              <p ref={echoRef} className={`mt-5 max-w-[40ch] ${echoEffectClass}`} style={echoInlineStyle}>
                 {frame.nextLine.text}
               </p>
             ) : null}
@@ -317,10 +416,10 @@ export function PlayerMode() {
             className="flex max-w-[92vw] flex-col items-start justify-center py-6"
             aria-live="polite"
           >
-            <h1 className="moodly-stage-enter m-0 text-balance" style={leadInlineStyle}>
+            <h1 ref={leadRef} className={`m-0 text-balance ${leadEffectClass}`} style={leadInlineStyle}>
               {activeTrack.title}
             </h1>
-            <p className="moodly-echo-enter mt-5 max-w-[40ch]" style={echoInlineStyle}>
+            <p ref={echoRef} className={`mt-5 max-w-[40ch] ${echoEffectClass}`} style={echoInlineStyle}>
               {activeTrack.artists.length > 0
                 ? activeTrack.artists.join(', ')
                 : `${activeTrack.localFormat?.toUpperCase() ?? 'LOCAL'} audio loaded`}
@@ -338,10 +437,10 @@ export function PlayerMode() {
             className="flex max-w-[92vw] flex-col items-start justify-center py-6"
             aria-live="polite"
           >
-            <h1 className="moodly-stage-enter m-0 text-balance" style={leadInlineStyle}>
+            <h1 ref={leadRef} className={`m-0 text-balance ${leadEffectClass}`} style={leadInlineStyle}>
               {profile.specimen.leadLine}
             </h1>
-            <p className="moodly-echo-enter mt-5 max-w-[38ch]" style={echoInlineStyle}>
+            <p ref={echoRef} className={`mt-5 max-w-[38ch] ${echoEffectClass}`} style={echoInlineStyle}>
               {profile.specimen.echoLine}
             </p>
           </section>
@@ -356,11 +455,28 @@ export function PlayerMode() {
                     activeLyrics.attribution ? ` · BY ${activeLyrics.attribution.toUpperCase()}` : ''
                   }`
                 : activeTrack
-                  ? `NO LYRICS ATTACHED · IMPORT .LRC IN LYRICS`
+                  ? lyricsLookupStatus.phase === 'searching'
+                    ? 'SEARCHING LRCLIB FOR SYNCED LYRICS...'
+                    : lyricsLookupStatus.phase === 'instrumental'
+                      ? 'INSTRUMENTAL TRACK · LRCLIB'
+                      : lyricsLookupStatus.phase === 'not-found'
+                        ? 'NO LYRICS ON LRCLIB · IMPORT .LRC IN LYRICS'
+                        : lyricsLookupStatus.phase === 'error'
+                          ? `LYRICS ERROR · ${lyricsLookupStatus.message?.toUpperCase() ?? 'OFFLINE'}`
+                          : 'NO LYRICS ATTACHED · AUTO-FETCH VIA LRCLIB'
                   : typeStyle.isExperimentalOverride
                     ? `EXPERIMENTAL OVERRIDE · SYNE VARIABLE · ${typeStyle.fontWeight}`
                     : `SPECIMEN · ${typeStyle.fontFamilyName.toUpperCase()} · ${typeStyle.fontWeight}`}
             </span>
+            {activeTrack && !activeLyrics && lyricsLookupStatus.phase !== 'searching' ? (
+              <button
+                type="button"
+                onClick={() => void fetchLyricsOnlineNow()}
+                className="font-mono-ui cursor-pointer text-[10px] tracking-[0.16em] text-[var(--mood-accent)] underline decoration-[var(--mood-accent)]/40 underline-offset-4 hover:opacity-80"
+              >
+                FETCH
+              </button>
+            ) : null}
           </div>
 
           {ipcError ? (
@@ -369,9 +485,15 @@ export function PlayerMode() {
             </span>
           ) : (
             <span className="font-mono-ui text-[10px] tracking-[0.18em] text-[var(--mood-muted)]/75">
-              {isLocalActive
-                ? `ENERGY ${Math.round(audioFeatures.energy * 100)}% · SPOTIFY: STAGE 04`
-                : `${shared.persistenceReady ? 'SQLITE READY' : 'NO DB'} · SPOTIFY: STAGE 04`}
+              {shared.mood.manualOverride === null && shared.mood.autoDetected
+                ? `AUTO · ${shared.mood.autoDetected.toUpperCase()} (${Math.round(shared.mood.autoConfidence * 100)}%)`
+                : isSystemMediaActive
+                  ? `WINDOWS SMTC · ${activeTrack?.album ? activeTrack.album.toUpperCase() : 'LIVE'}`
+                  : isSpotifyActive
+                    ? `SPOTIFY WEB API · ${activeTrack?.album ? activeTrack.album.toUpperCase() : 'SYNCED'}`
+                    : isLocalActive
+                      ? `ENERGY ${Math.round(audioFeatures.energy * 100)}% · GSAP + THREE.JS`
+                      : `${emphasis.toUpperCase()} · ${shared.persistenceReady ? 'SQLITE READY' : 'NO DB'}`}
             </span>
           )}
         </div>
@@ -421,7 +543,7 @@ export function PlayerMode() {
             {formatTimestampMs(totalDurationMs)}
           </span>
 
-          {isLocalActive ? (
+          {isLocalActive || isSpotifyActive ? (
             <label className="font-mono-ui flex shrink-0 items-center gap-2 text-[10px] tracking-[0.14em] text-[var(--mood-muted)]">
               <span>VOL {Math.round(shared.playback.volume * 100)}</span>
               <input
@@ -475,12 +597,83 @@ export function PlayerMode() {
         />
       ) : null}
 
+      {openTray === 'spotify' ? (
+        <SpotifyTray
+          onClose={() => setOpenTray('none')}
+          onOpenLyricsTray={() => setOpenTray('lyrics')}
+        />
+      ) : null}
+
       {openTray === 'lyrics' ? <LyricsTray onClose={() => setOpenTray('none')} /> : null}
+
+      {openTray === 'effects' ? (
+        <section
+          aria-label="Visual effects and beat controls"
+          className="relative z-20 flex flex-wrap items-center gap-x-6 gap-y-2.5 border-t border-white/[0.08] bg-[var(--mood-surface)]/92 px-10 py-3 md:px-14"
+        >
+          <div className="flex items-center gap-4" role="group" aria-label="Visual style mode">
+            {(['cinema', 'gamer', 'cartoon'] as const).map((effect) => {
+              const active = activeEffect === effect
+              return (
+                <button
+                  key={effect}
+                  type="button"
+                  onClick={() => void updateTypography({ visualEffect: effect })}
+                  className={`font-mono-ui shrink-0 cursor-pointer whitespace-nowrap border-b pb-0.5 text-[10px] tracking-[0.18em] transition-colors ${
+                    active
+                      ? effect === 'gamer'
+                        ? 'border-[#00f0ff] text-[#00f0ff]'
+                        : effect === 'cartoon'
+                          ? 'border-[#ffdd33] text-[#ffdd33]'
+                          : 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                      : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+                  }`}
+                >
+                  {effect.toUpperCase()}
+                </button>
+              )
+            })}
+          </div>
+
+          <span className="h-3 w-px bg-white/[0.12]" aria-hidden="true" />
+
+          <button
+            type="button"
+            onClick={() =>
+              void updateTypography({ ambienceEnabled: !shared.typography.ambienceEnabled })
+            }
+            className={`font-mono-ui shrink-0 cursor-pointer whitespace-nowrap border-b pb-0.5 text-[10px] tracking-[0.15em] transition-colors ${
+              shared.typography.ambienceEnabled
+                ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+            }`}
+          >
+            {shared.typography.ambienceEnabled ? 'AMBIENCE ON' : 'AMBIENCE OFF'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void setSystemAudioBeatSync(!shared.systemAudioBeatSync)}
+            title="Capture Windows output audio in memory for live music-reactive visuals (Spotify Free / desktop apps)"
+            className={`font-mono-ui shrink-0 cursor-pointer whitespace-nowrap border-b pb-0.5 text-[10px] tracking-[0.15em] transition-colors ${
+              shared.systemAudioBeatSync
+                ? 'border-[var(--mood-accent)] text-[var(--mood-accent)]'
+                : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+            }`}
+          >
+            {shared.systemAudioBeatSync ? 'REACTIVE ON' : 'REACTIVE'}
+          </button>
+
+          <span className="font-mono-ui ml-auto shrink-0 whitespace-nowrap text-[10px] tracking-[0.16em] text-[var(--mood-muted)]/85">
+            {EFFECT_DESCRIPTIONS[activeEffect]}
+          </span>
+        </section>
+      ) : null}
 
       {openTray === 'typography' ? (
         <section
           aria-label="Typography and overlay controls"
-          className="relative z-20 flex flex-wrap items-center gap-x-5 gap-y-2.5 border-t border-white/[0.08] bg-[var(--mood-surface)]/92 px-10 py-3 md:px-16"
+          className="relative z-20 flex flex-wrap items-center gap-x-4 gap-y-2.5 border-t border-white/[0.08] bg-[var(--mood-surface)]/92 px-10 py-3 md:px-14"
         >
           <label className="font-mono-ui flex shrink-0 items-center gap-2.5 whitespace-nowrap text-[10px] tracking-[0.14em] text-[var(--mood-muted)]">
             <span>SCALE {shared.typography.scale.toFixed(2)}</span>
@@ -596,8 +789,19 @@ export function PlayerMode() {
       ) : null}
 
       {/* Minimal bottom editorial mood index rail */}
-      <footer className="relative z-20 flex h-14 shrink-0 items-center justify-between border-t border-white/[0.08] px-10 md:px-16">
-        <nav className="flex items-center gap-6 overflow-x-auto" aria-label="Mood selector">
+      <footer className="relative z-20 flex h-14 shrink-0 items-center justify-between border-t border-white/[0.08] bg-[var(--mood-bg)]/88 px-10 md:px-16">
+        <nav className="flex items-center gap-5 overflow-x-auto" aria-label="Mood selector">
+          <button
+            type="button"
+            onClick={() => void setManualMood(null)}
+            className={`font-mono-ui shrink-0 cursor-pointer border-b pb-1 pt-1 text-[10px] tracking-[0.18em] transition-colors duration-200 ${
+              shared.mood.manualOverride === null
+                ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+            }`}
+          >
+            AUTO
+          </button>
           {MOOD_LIST.map((mood) => {
             const active = mood.id === activeMoodId
             return (
@@ -620,7 +824,7 @@ export function PlayerMode() {
           })}
         </nav>
 
-        <div className="flex shrink-0 items-center gap-6 pl-6">
+        <div className="flex shrink-0 items-center gap-5 pl-6">
           <button
             type="button"
             onClick={() => setOpenTray((prev) => (prev === 'audio' ? 'none' : 'audio'))}
@@ -631,6 +835,17 @@ export function PlayerMode() {
             }`}
           >
             AUDIO
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpenTray((prev) => (prev === 'spotify' ? 'none' : 'spotify'))}
+            className={`font-mono-ui cursor-pointer border-b pb-1 text-[10px] tracking-[0.2em] transition-colors ${
+              openTray === 'spotify'
+                ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+            }`}
+          >
+            SPOTIFY
           </button>
           <button
             type="button"
@@ -645,6 +860,21 @@ export function PlayerMode() {
           </button>
           <button
             type="button"
+            onClick={() => setOpenTray((prev) => (prev === 'effects' ? 'none' : 'effects'))}
+            className={`font-mono-ui cursor-pointer border-b pb-1 text-[10px] tracking-[0.2em] transition-colors ${
+              openTray === 'effects'
+                ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                : activeEffect === 'gamer'
+                  ? 'border-[#00f0ff]/70 text-[#00f0ff]'
+                  : activeEffect === 'cartoon'
+                    ? 'border-[#ffdd33]/70 text-[#ffdd33]'
+                    : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+            }`}
+          >
+            EFFECTS
+          </button>
+          <button
+            type="button"
             onClick={() => setOpenTray((prev) => (prev === 'typography' ? 'none' : 'typography'))}
             className={`font-mono-ui cursor-pointer border-b pb-1 text-[10px] tracking-[0.2em] transition-colors ${
               openTray === 'typography'
@@ -652,7 +882,7 @@ export function PlayerMode() {
                 : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
             }`}
           >
-            {openTray === 'typography' ? 'HIDE TYPE' : 'TYPOGRAPHY'}
+            {openTray === 'typography' ? 'HIDE TYPE' : 'TYPE'}
           </button>
         </div>
       </footer>

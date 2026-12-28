@@ -2,16 +2,20 @@ import type { AudioFeatureSnapshot } from '@shared/index'
 
 export interface BeatTrackerState {
   prevEnergy: number
+  prevBassEnergy: number
   lastOnsetMs: number
   energyBaseline: number
+  bassBaseline: number
   intervalsMs: number[]
 }
 
 export function createBeatTrackerState(): BeatTrackerState {
   return {
     prevEnergy: 0,
+    prevBassEnergy: 0,
     lastOnsetMs: -1000,
     energyBaseline: 0.08,
+    bassBaseline: 0.08,
     intervalsMs: []
   }
 }
@@ -58,10 +62,16 @@ export function computeAudioFeaturesFromBuffers(
   const energy = clamp01(rms * 2.4)
 
   const nyquist = Math.max(1, sampleRate / 2)
+  const binHz = nyquist / Math.max(1, frequencyData.length)
+  const bassEndBin = Math.max(1, Math.min(frequencyData.length, Math.ceil(260 / Math.max(1, binHz))))
+  let bassSum = 0
   let weightedFreqSum = 0
   let magnitudeSum = 0
   for (let i = 0; i < frequencyData.length; i++) {
     const mag = frequencyData[i] ?? 0
+    if (i < bassEndBin) {
+      bassSum += mag
+    }
     if (mag === 0) {
       continue
     }
@@ -69,22 +79,29 @@ export function computeAudioFeaturesFromBuffers(
     weightedFreqSum += freqHz * mag
     magnitudeSum += mag
   }
+  const bassEnergy = clamp01(bassSum / Math.max(1, bassEndBin * 255))
   const centroidHz = magnitudeSum > 0 ? weightedFreqSum / magnitudeSum : 0
   // Normalize against 6 kHz where perceived tonal brightness separates warm vs airy tracks.
   const brightness = clamp01(centroidHz / 6000)
 
-  const flux = Math.max(0, energy - tracker.prevEnergy)
-  const transientStrength = clamp01(flux * 4.5)
+  const rmsFlux = Math.max(0, energy - tracker.prevEnergy)
+  const bassFlux = Math.max(0, bassEnergy - tracker.prevBassEnergy)
+  const combinedFlux = Math.max(rmsFlux, bassFlux * 1.15)
+  const transientStrength = clamp01(combinedFlux * 4.5)
 
-  // Adaptive energy baseline for lightweight BPM onset estimation.
+  // Adaptive energy + sub/bass baseline for crisp kick-drum onset and BPM estimation.
   tracker.energyBaseline = tracker.energyBaseline * 0.94 + energy * 0.06
-  const isOnset =
-    flux > 0.08 && energy > Math.max(0.14, tracker.energyBaseline * 1.35) && nowMs - tracker.lastOnsetMs >= 280
+  tracker.bassBaseline = tracker.bassBaseline * 0.92 + bassEnergy * 0.08
+  const isRmsOnset =
+    rmsFlux > 0.08 && energy > Math.max(0.14, tracker.energyBaseline * 1.35)
+  const isBassOnset =
+    bassFlux > 0.075 && bassEnergy > Math.max(0.18, tracker.bassBaseline * 1.28)
+  const isOnset = (isRmsOnset || isBassOnset) && nowMs - tracker.lastOnsetMs >= 260
 
   if (isOnset) {
     if (tracker.lastOnsetMs > 0) {
       const interval = nowMs - tracker.lastOnsetMs
-      if (interval >= 280 && interval <= 1100) {
+      if (interval >= 260 && interval <= 1100) {
         tracker.intervalsMs.push(interval)
         if (tracker.intervalsMs.length > 10) {
           tracker.intervalsMs.shift()
@@ -95,6 +112,7 @@ export function computeAudioFeaturesFromBuffers(
   }
 
   tracker.prevEnergy = energy
+  tracker.prevBassEnergy = bassEnergy
 
   let bpm: number | null = null
   if (tracker.intervalsMs.length >= 4) {

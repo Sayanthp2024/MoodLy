@@ -69,6 +69,30 @@ export class WindowManager {
     }
   }
 
+  broadcastSpotifyStatus(status: import('@shared/index').SpotifyStatusSnapshot): void {
+    for (const win of this.windows.values()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send(IPC_CHANNELS.SPOTIFY_STATUS_CHANGED, status)
+      }
+    }
+  }
+
+  broadcastSystemMediaStatus(status: import('@shared/index').SystemMediaStatusSnapshot): void {
+    for (const win of this.windows.values()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send(IPC_CHANNELS.SMTC_STATUS_CHANGED, status)
+      }
+    }
+  }
+
+  broadcastLyricsLookupStatus(status: import('@shared/index').LyricsLookupStatusSnapshot): void {
+    for (const win of this.windows.values()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send(IPC_CHANNELS.LYRICS_LOOKUP_STATUS_CHANGED, status)
+      }
+    }
+  }
+
   applyFloatingConfig(config: FloatingOverlayConfig): void {
     const win = this.windows.get('floating')
     if (!win || win.isDestroyed()) {

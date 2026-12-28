@@ -7,4 +7,5 @@
  */
 export { LocalMusicAdapter } from './local/local-music-adapter'
 export { useLocalAudioController } from './local/useLocalAudioController'
+export { useSystemAudioBeatListener } from './local/useSystemAudioBeatListener'
 export { computeAudioFeaturesFromBuffers, createBeatTrackerState } from './local/audio-features'

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   IpcValidationError,
   validateAudioFeatureSnapshot,
+  validateAutoMoodCandidatePayload,
   validateFloatingConfigPatch,
   validateLocalDurationPayload,
   validateLocalPlaybackSyncPayload,
@@ -11,6 +12,7 @@ import {
   validateNullableMoodId,
   validatePlaybackControlPayload,
   validateSetModeOpenPayload,
+  validateSpotifyConfigInput,
   validateTrackId,
   validateTypographyPatch,
   validateWindowActionPayload
@@ -32,15 +34,23 @@ describe('IPC runtime validation schemas', () => {
         trackingOffsetEm: 0.04,
         scale: 1.15,
         useExperimentalFace: true,
-        italic: false
+        italic: false,
+        ambienceEnabled: false,
+        visualEffect: 'gamer'
       })
     ).toEqual({
       weight: 640,
       trackingOffsetEm: 0.04,
       scale: 1.15,
       useExperimentalFace: true,
-      italic: false
+      italic: false,
+      ambienceEnabled: false,
+      visualEffect: 'gamer'
     })
+    expect(validateTypographyPatch({ visualEffect: 'cartoon' })).toEqual({
+      visualEffect: 'cartoon'
+    })
+    expect(() => validateTypographyPatch({ visualEffect: 'retro' })).toThrow(IpcValidationError)
 
     expect(() => validateTypographyPatch({ weight: 950 })).toThrow(IpcValidationError)
     expect(() => validateTypographyPatch({ scale: 3 })).toThrow(IpcValidationError)
@@ -177,5 +187,27 @@ describe('IPC runtime validation schemas', () => {
         capturedAtMs: 123456
       })
     ).toThrow(IpcValidationError)
+
+    expect(
+      validateSpotifyConfigInput({
+        clientId: '0123456789abcdef0123456789abcdef',
+        redirectPort: 43817
+      })
+    ).toEqual({
+      clientId: '0123456789abcdef0123456789abcdef',
+      redirectPort: 43817
+    })
+    expect(() => validateSpotifyConfigInput({ clientId: 'short' })).toThrow(IpcValidationError)
+    expect(() =>
+      validateSpotifyConfigInput({ clientId: '0123456789abcdef0123456789abcdef', redirectPort: 80 })
+    ).toThrow(IpcValidationError)
+
+    expect(validateAutoMoodCandidatePayload({ moodId: 'dreamy', confidence: 0.82 })).toEqual({
+      moodId: 'dreamy',
+      confidence: 0.82
+    })
+    expect(() => validateAutoMoodCandidatePayload({ moodId: 'dreamy', confidence: 1.4 })).toThrow(
+      IpcValidationError
+    )
   })
 })

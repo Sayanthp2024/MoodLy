@@ -2,8 +2,10 @@ import { create } from 'zustand'
 import {
   DEFAULT_FLOATING_CONFIG,
   DEFAULT_MOOD_ID,
+  DEFAULT_SPOTIFY_REDIRECT_PORT,
   DEFAULT_TYPOGRAPHY_OVERRIDES,
   PRESENTATION_MODES,
+  SPOTIFY_REDIRECT_PATH,
   type AppRuntimeInfo,
   type AudioFeatureSnapshot,
   type CachedLyricsSummary,
@@ -11,10 +13,14 @@ import {
   type LocalPlaybackSyncPayload,
   type LocalTrackSummary,
   type LyricsImportTextInput,
+  type LyricsLookupStatusSnapshot,
   type MoodId,
   type PlaybackControlPayload,
   type PresentationMode,
   type SharedAppState,
+  type SpotifyConfigInput,
+  type SpotifyStatusSnapshot,
+  type SystemMediaStatusSnapshot,
   type TypographyOverrides,
   type WindowAction
 } from '@shared/index'
@@ -36,10 +42,42 @@ const IDLE_AUDIO_FEATURES: AudioFeatureSnapshot = Object.freeze({
   capturedAtMs: 0
 })
 
+const INITIAL_SPOTIFY_STATUS: SpotifyStatusSnapshot = Object.freeze({
+  phase: 'disconnected',
+  configured: false,
+  clientId: '',
+  redirectUri: `http://127.0.0.1:${DEFAULT_SPOTIFY_REDIRECT_PORT}${SPOTIFY_REDIRECT_PATH}`,
+  redirectPort: DEFAULT_SPOTIFY_REDIRECT_PORT,
+  encryptionAvailable: false,
+  accountName: null,
+  deviceName: null,
+  isPolling: false,
+  lastSyncedAtMs: null,
+  lastError: null
+})
+
+const INITIAL_SMTC_STATUS: SystemMediaStatusSnapshot = Object.freeze({
+  supported: false,
+  enabled: false,
+  active: false,
+  sourceApp: null,
+  sourceLabel: null,
+  lastSyncedAtMs: null,
+  lastError: null
+})
+
+const INITIAL_LOOKUP_STATUS: LyricsLookupStatusSnapshot = Object.freeze({
+  phase: 'idle',
+  enabled: true,
+  trackId: null,
+  providerName: 'LRCLIB',
+  message: null
+})
+
 function createInitialFallbackState(): SharedAppState {
   return {
     revision: 0,
-    stage: 'stage-3-local-audio',
+    stage: 'stage-5-motion',
     mood: {
       moodId: DEFAULT_MOOD_ID,
       source: 'default',
@@ -60,6 +98,7 @@ function createInitialFallbackState(): SharedAppState {
     },
     lyrics: null,
     persistenceReady: false,
+    systemAudioBeatSync: false,
     windows: {
       playerOpen: true,
       playerMaximized: false,
@@ -74,14 +113,19 @@ interface MoodlyStoreState {
   readonly shared: SharedAppState
   readonly cachedLyrics: readonly CachedLyricsSummary[]
   readonly recentTracks: readonly LocalTrackSummary[]
+  readonly spotifyStatus: SpotifyStatusSnapshot
+  readonly systemMediaStatus: SystemMediaStatusSnapshot
+  readonly lyricsLookupStatus: LyricsLookupStatusSnapshot
   readonly audioFeatures: AudioFeatureSnapshot
   readonly lastAutoLoadedLrc: boolean
   readonly hydrated: boolean
   readonly ipcError: string | null
   hydrate: () => Promise<() => void>
   setAudioFeatures: (features: AudioFeatureSnapshot) => void
+  setSystemAudioBeatSync: (enabled: boolean) => Promise<void>
   setIpcError: (message: string | null) => void
   setManualMood: (moodId: MoodId | null) => Promise<void>
+  setAutoMoodCandidate: (moodId: MoodId | null, confidence: number) => Promise<void>
   updateTypography: (patch: Partial<TypographyOverrides>) => Promise<void>
   resetTypography: () => Promise<void>
   updateFloatingConfig: (patch: Partial<FloatingOverlayConfig>) => Promise<void>
@@ -94,6 +138,8 @@ interface MoodlyStoreState {
   deleteCachedLyrics: (trackId: string) => Promise<void>
   setLyricsOffset: (trackId: string, offsetMs: number) => Promise<void>
   clearActiveLyrics: () => Promise<void>
+  setLyricsAutoFetchEnabled: (enabled: boolean) => Promise<void>
+  fetchLyricsOnlineNow: () => Promise<void>
   controlPlayback: (payload: PlaybackControlPayload) => Promise<void>
   refreshRecentTracks: () => Promise<void>
   openLocalAudioFile: () => Promise<boolean>
@@ -102,6 +148,15 @@ interface MoodlyStoreState {
   clearLocalTrack: () => Promise<void>
   syncLocalPlayback: (payload: LocalPlaybackSyncPayload) => Promise<void>
   reportLocalDuration: (trackId: string, durationMs: number) => Promise<void>
+  refreshSpotifyStatus: () => Promise<void>
+  configureSpotify: (input: SpotifyConfigInput) => Promise<boolean>
+  connectSpotify: () => Promise<void>
+  cancelSpotifyConnect: () => Promise<void>
+  disconnectSpotify: () => Promise<void>
+  pollSpotifyNow: () => Promise<void>
+  refreshSystemMediaStatus: () => Promise<void>
+  setSystemMediaEnabled: (enabled: boolean) => Promise<void>
+  pollSystemMediaNow: () => Promise<void>
 }
 
 export const useMoodlyStore = create<MoodlyStoreState>((set, get) => {
@@ -116,6 +171,9 @@ export const useMoodlyStore = create<MoodlyStoreState>((set, get) => {
     shared: createInitialFallbackState(),
     cachedLyrics: [],
     recentTracks: [],
+    spotifyStatus: INITIAL_SPOTIFY_STATUS,
+    systemMediaStatus: INITIAL_SMTC_STATUS,
+    lyricsLookupStatus: INITIAL_LOOKUP_STATUS,
     audioFeatures: IDLE_AUDIO_FEATURES,
     lastAutoLoadedLrc: false,
     hydrated: false,
@@ -128,18 +186,34 @@ export const useMoodlyStore = create<MoodlyStoreState>((set, get) => {
       const unsubscribeFeatures = window.moodly.onAudioFeaturesChanged((features) => {
         set({ audioFeatures: features })
       })
+      const unsubscribeSpotify = window.moodly.onSpotifyStatusChanged((spotifyStatus) => {
+        set({ spotifyStatus })
+      })
+      const unsubscribeSmtc = window.moodly.onSystemMediaStatusChanged((systemMediaStatus) => {
+        set({ systemMediaStatus })
+      })
+      const unsubscribeLookup = window.moodly.onLyricsLookupStatusChanged((lyricsLookupStatus) => {
+        set({ lyricsLookupStatus })
+        if (lyricsLookupStatus.phase === 'found') {
+          void get().refreshCachedLyrics()
+        }
+      })
 
       try {
-        const [appInfo, shared] = await Promise.all([
+        const [appInfo, shared, systemMediaStatus, lyricsLookupStatus] = await Promise.all([
           window.moodly.getAppInfo(),
-          window.moodly.getState()
+          window.moodly.getState(),
+          window.moodly.getSystemMediaStatus(),
+          window.moodly.getLyricsLookupStatus()
         ])
         let cachedLyrics: readonly CachedLyricsSummary[] = []
         let recentTracks: readonly LocalTrackSummary[] = []
+        let spotifyStatus = INITIAL_SPOTIFY_STATUS
         if (shared.persistenceReady) {
-          ;[cachedLyrics, recentTracks] = await Promise.all([
+          ;[cachedLyrics, recentTracks, spotifyStatus] = await Promise.all([
             window.moodly.listCachedLyrics(),
-            window.moodly.listRecentLocalTracks()
+            window.moodly.listRecentLocalTracks(),
+            window.moodly.getSpotifyStatus()
           ])
         }
         set({
@@ -147,6 +221,9 @@ export const useMoodlyStore = create<MoodlyStoreState>((set, get) => {
           shared,
           cachedLyrics,
           recentTracks,
+          spotifyStatus,
+          systemMediaStatus,
+          lyricsLookupStatus,
           hydrated: true,
           ipcError: null
         })
@@ -160,11 +237,26 @@ export const useMoodlyStore = create<MoodlyStoreState>((set, get) => {
       return () => {
         unsubscribeState()
         unsubscribeFeatures()
+        unsubscribeSpotify()
+        unsubscribeSmtc()
+        unsubscribeLookup()
       }
     },
 
     setAudioFeatures: (features) => {
       set({ audioFeatures: features })
+    },
+
+    setSystemAudioBeatSync: async (enabled) => {
+      try {
+        const next = await window.moodly.setSystemAudioBeatSync(enabled)
+        applyShared(next)
+      } catch (err) {
+        set({
+          ipcError:
+            err instanceof Error ? err.message : 'Unable to toggle system audio beat sync.'
+        })
+      }
     },
 
     setIpcError: (message) => {
@@ -177,6 +269,15 @@ export const useMoodlyStore = create<MoodlyStoreState>((set, get) => {
         applyShared(next)
       } catch (err) {
         set({ ipcError: err instanceof Error ? err.message : 'Failed to update mood.' })
+      }
+    },
+
+    setAutoMoodCandidate: async (moodId, confidence) => {
+      try {
+        const next = await window.moodly.setAutoMoodCandidate(moodId, confidence)
+        applyShared(next)
+      } catch {
+        // Non-fatal background classification update.
       }
     },
 
@@ -301,6 +402,28 @@ export const useMoodlyStore = create<MoodlyStoreState>((set, get) => {
       }
     },
 
+    setLyricsAutoFetchEnabled: async (enabled) => {
+      try {
+        const lyricsLookupStatus = await window.moodly.setLyricsAutoFetchEnabled(enabled)
+        set({ lyricsLookupStatus })
+      } catch (err) {
+        set({ ipcError: err instanceof Error ? err.message : 'Failed to toggle auto-lyrics.' })
+      }
+    },
+
+    fetchLyricsOnlineNow: async () => {
+      try {
+        const { status, state } = await window.moodly.fetchLyricsOnlineNow()
+        applyShared(state)
+        set({ lyricsLookupStatus: status })
+        if (status.phase === 'found') {
+          await get().refreshCachedLyrics()
+        }
+      } catch (err) {
+        set({ ipcError: err instanceof Error ? err.message : 'Online lyrics lookup failed.' })
+      }
+    },
+
     controlPlayback: async (payload) => {
       try {
         const next = await window.moodly.controlPlayback(payload)
@@ -382,6 +505,93 @@ export const useMoodlyStore = create<MoodlyStoreState>((set, get) => {
         await get().refreshRecentTracks()
       } catch {
         // Non-fatal metadata update.
+      }
+    },
+
+    refreshSpotifyStatus: async () => {
+      try {
+        const spotifyStatus = await window.moodly.getSpotifyStatus()
+        set({ spotifyStatus })
+      } catch (err) {
+        set({ ipcError: err instanceof Error ? err.message : 'Failed to read Spotify status.' })
+      }
+    },
+
+    configureSpotify: async (input) => {
+      try {
+        const spotifyStatus = await window.moodly.configureSpotify(input)
+        set({ spotifyStatus, ipcError: null })
+        return true
+      } catch (err) {
+        set({ ipcError: err instanceof Error ? err.message : 'Invalid Spotify configuration.' })
+        return false
+      }
+    },
+
+    connectSpotify: async () => {
+      try {
+        const spotifyStatus = await window.moodly.connectSpotify()
+        set({ spotifyStatus, ipcError: null })
+      } catch (err) {
+        set({ ipcError: err instanceof Error ? err.message : 'Failed to start Spotify sign-in.' })
+      }
+    },
+
+    cancelSpotifyConnect: async () => {
+      try {
+        const spotifyStatus = await window.moodly.cancelSpotifyConnect()
+        set({ spotifyStatus })
+      } catch {
+        // Ignore cancel failures.
+      }
+    },
+
+    disconnectSpotify: async () => {
+      try {
+        const { status, state } = await window.moodly.disconnectSpotify()
+        applyShared(state)
+        set({ spotifyStatus: status })
+      } catch (err) {
+        set({ ipcError: err instanceof Error ? err.message : 'Failed to disconnect Spotify.' })
+      }
+    },
+
+    pollSpotifyNow: async () => {
+      try {
+        const next = await window.moodly.pollSpotifyNow()
+        applyShared(next)
+      } catch (err) {
+        set({ ipcError: err instanceof Error ? err.message : 'Spotify sync failed.' })
+      }
+    },
+
+    refreshSystemMediaStatus: async () => {
+      try {
+        const systemMediaStatus = await window.moodly.getSystemMediaStatus()
+        set({ systemMediaStatus })
+      } catch {
+        // Non-fatal status check.
+      }
+    },
+
+    setSystemMediaEnabled: async (enabled) => {
+      try {
+        const { status, state } = await window.moodly.setSystemMediaEnabled(enabled)
+        applyShared(state)
+        set({ systemMediaStatus: status, ipcError: null })
+      } catch (err) {
+        set({
+          ipcError: err instanceof Error ? err.message : 'Failed to toggle Windows Media Session.'
+        })
+      }
+    },
+
+    pollSystemMediaNow: async () => {
+      try {
+        const next = await window.moodly.pollSystemMediaNow()
+        applyShared(next)
+      } catch (err) {
+        set({ ipcError: err instanceof Error ? err.message : 'Windows Media Session sync failed.' })
       }
     }
   }

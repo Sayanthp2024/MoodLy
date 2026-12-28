@@ -86,4 +86,25 @@ describe('Web Audio DSP feature extraction', () => {
     expect(latest.transientStrength).toBeGreaterThan(0.5)
     expect(latest.bpm).toBe(120)
   })
+
+  it('detects sub/bass kick transients even when broadband RMS stays steady', () => {
+    const tracker = createBeatTrackerState()
+    const steadyTime = new Uint8Array(512)
+    for (let i = 0; i < steadyTime.length; i++) {
+      steadyTime[i] = i % 2 === 0 ? 156 : 100
+    }
+    const quietBassFreq = new Uint8Array(256).fill(15)
+    const kickBassFreq = new Uint8Array(256).fill(15)
+    kickBassFreq.fill(230, 0, 6)
+
+    let latest = computeAudioFeaturesFromBuffers(steadyTime, quietBassFreq, 48000, tracker, 0)
+    for (let beat = 1; beat <= 6; beat++) {
+      const t = beat * 500
+      computeAudioFeaturesFromBuffers(steadyTime, quietBassFreq, 48000, tracker, t - 120)
+      latest = computeAudioFeaturesFromBuffers(steadyTime, kickBassFreq, 48000, tracker, t)
+    }
+
+    expect(latest.transientStrength).toBeGreaterThan(0.5)
+    expect(latest.bpm).toBe(120)
+  })
 })

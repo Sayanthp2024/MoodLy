@@ -3,7 +3,7 @@
  * Stage 2 adds `preview-clock` so imported LRC files can be auditioned honestly
  * with live seek/pause/resume before Stage 3 (Local Audio) and Stage 4 (Spotify).
  */
-export type MusicSourceKind = 'spotify' | 'local'
+export type MusicSourceKind = 'spotify' | 'local' | 'system-media'
 
 export type PlaybackClockSource = MusicSourceKind | 'preview-clock'
 

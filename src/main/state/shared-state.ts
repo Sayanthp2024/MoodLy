@@ -65,7 +65,7 @@ export class SharedStateStore {
 
     this.state = {
       revision: 1,
-      stage: 'stage-3-local-audio',
+      stage: 'stage-5-motion',
       mood: {
         moodId: effectiveMoodId,
         source: manualMood !== null ? 'manual' : 'default',
@@ -85,6 +85,7 @@ export class SharedStateStore {
       playback: initialLyrics ? buildPreviewPlaybackForLyrics(initialLyrics) : buildIdlePlayback(),
       lyrics: initialLyrics,
       persistenceReady: options.persistenceReady ?? false,
+      systemAudioBeatSync: false,
       windows: {
         playerOpen: false,
         playerMaximized: false,
@@ -124,6 +125,38 @@ export class SharedStateStore {
     })
   }
 
+  /**
+   * Records automatic classification output from the fused Mood Engine.
+   * Manual user mood overrides ALWAYS take priority over automatic classification.
+   */
+  setAutoMoodCandidate(moodId: MoodId | null, confidence: number): SharedAppState {
+    const clampedConfidence = Math.max(0, Math.min(1, confidence))
+    const prev = this.state.mood
+    const nextManual = prev.manualOverride
+    const nextEffective = nextManual ?? moodId ?? DEFAULT_MOOD_ID
+    const nextSource =
+      nextManual !== null ? 'manual' : moodId !== null ? 'auto-fused' : 'default'
+
+    if (
+      prev.autoDetected === moodId &&
+      Math.abs(prev.autoConfidence - clampedConfidence) < 0.02 &&
+      prev.moodId === nextEffective &&
+      prev.source === nextSource
+    ) {
+      return this.state
+    }
+
+    return this.commit({
+      mood: {
+        moodId: nextEffective,
+        source: nextSource,
+        manualOverride: nextManual,
+        autoDetected: moodId,
+        autoConfidence: clampedConfidence
+      }
+    })
+  }
+
   updateTypography(patch: Partial<TypographyOverrides>): SharedAppState {
     return this.commit({
       typography: {
@@ -149,15 +182,98 @@ export class SharedStateStore {
   }
 
   setActiveLyrics(doc: LyricsDocument | null): SharedAppState {
-    const activeLocalTrack = this.state.playback.source === 'local' && this.state.playback.track
-    if (activeLocalTrack) {
-      // Preserve live local audio playback when attaching or swapping lyrics.
+    const activeExternalTrack =
+      (this.state.playback.source === 'local' ||
+        this.state.playback.source === 'spotify' ||
+        this.state.playback.source === 'system-media') &&
+      this.state.playback.track
+    if (activeExternalTrack) {
+      // Preserve live local, Spotify API, or Windows Media playback when attaching lyrics.
       return this.commit({ lyrics: doc })
     }
     return this.commit({
       lyrics: doc,
       playback: doc
         ? buildPreviewPlaybackForLyrics(doc, this.state.playback.volume)
+        : buildIdlePlayback(this.state.playback.volume)
+    })
+  }
+
+  syncSystemMediaPlayback(params: {
+    readonly track: UnifiedTrack
+    readonly status: PlaybackState['status']
+    readonly positionMs: number
+    readonly durationMs: number
+    readonly lyrics: LyricsDocument | null
+    readonly replaceLyrics: boolean
+  }): SharedAppState {
+    return this.commit({
+      lyrics: params.replaceLyrics ? params.lyrics : this.state.lyrics,
+      playback: {
+        status: params.status,
+        source: 'system-media',
+        track: params.track,
+        positionMs: params.positionMs,
+        durationMs: params.durationMs,
+        volume: this.state.playback.volume,
+        updatedAtMs: Date.now()
+      }
+    })
+  }
+
+  clearSystemMediaPlayback(): SharedAppState {
+    if (this.state.playback.source !== 'system-media') {
+      return this.state
+    }
+    const currentTrackId = this.state.playback.track?.id ?? null
+    const nextLyrics =
+      currentTrackId !== null && this.state.lyrics?.trackId === currentTrackId
+        ? null
+        : this.state.lyrics
+    return this.commit({
+      lyrics: nextLyrics,
+      playback: nextLyrics
+        ? buildPreviewPlaybackForLyrics(nextLyrics, this.state.playback.volume)
+        : buildIdlePlayback(this.state.playback.volume)
+    })
+  }
+
+  syncSpotifyPlayback(params: {
+    readonly track: UnifiedTrack
+    readonly status: PlaybackState['status']
+    readonly positionMs: number
+    readonly durationMs: number
+    readonly volume: number
+    readonly lyrics: LyricsDocument | null
+    readonly replaceLyrics: boolean
+  }): SharedAppState {
+    return this.commit({
+      lyrics: params.replaceLyrics ? params.lyrics : this.state.lyrics,
+      playback: {
+        status: params.status,
+        source: 'spotify',
+        track: params.track,
+        positionMs: params.positionMs,
+        durationMs: params.durationMs,
+        volume: params.volume,
+        updatedAtMs: Date.now()
+      }
+    })
+  }
+
+  clearSpotifyPlayback(): SharedAppState {
+    if (this.state.playback.source !== 'spotify') {
+      return this.state
+    }
+    const currentTrackId = this.state.playback.track?.id ?? null
+    const nextLyrics =
+      currentTrackId !== null && this.state.lyrics?.trackId === currentTrackId
+        ? null
+        : this.state.lyrics
+    return this.commit({
+      lyrics: nextLyrics,
+      playback: nextLyrics
+        ? buildPreviewPlaybackForLyrics(nextLyrics, this.state.playback.volume)
         : buildIdlePlayback(this.state.playback.volume)
     })
   }
@@ -255,7 +371,11 @@ export class SharedStateStore {
   }
 
   controlPlayback(payload: PlaybackControlPayload, nowMs: number = Date.now()): SharedAppState {
-    const isLocal = this.state.playback.source === 'local' && this.state.playback.track !== null
+    const isExternalSource =
+      (this.state.playback.source === 'local' ||
+        this.state.playback.source === 'spotify' ||
+        this.state.playback.source === 'system-media') &&
+      this.state.playback.track !== null
     const doc = this.state.lyrics
     const canControlPreview = doc !== null && doc.format === 'lrc'
 
@@ -268,12 +388,19 @@ export class SharedStateStore {
       })
     }
 
-    if (!isLocal && !canControlPreview) {
+    if (!isExternalSource && !canControlPreview) {
       return this.state
     }
 
-    const activeSource = isLocal ? 'local' : 'preview-clock'
-    const durationMs = isLocal
+    const activeSource =
+      this.state.playback.source === 'spotify'
+        ? 'spotify'
+        : this.state.playback.source === 'system-media'
+          ? 'system-media'
+          : this.state.playback.source === 'local'
+            ? 'local'
+            : 'preview-clock'
+    const durationMs = isExternalSource
       ? this.state.playback.durationMs
       : doc?.durationMs ?? this.state.playback.durationMs
     const currentPos = computePlaybackPositionMs(this.state.playback, nowMs)
@@ -331,6 +458,13 @@ export class SharedStateStore {
         })
       }
     }
+  }
+
+  setSystemAudioBeatSync(enabled: boolean): SharedAppState {
+    if (this.state.systemAudioBeatSync === enabled) {
+      return this.state
+    }
+    return this.commit({ systemAudioBeatSync: enabled })
   }
 
   updateWindowStatus(patch: Partial<WindowStatusSnapshot>): SharedAppState {

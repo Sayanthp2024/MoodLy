@@ -18,6 +18,8 @@ export function LyricsTray({ onClose }: LyricsTrayProps) {
 
   const cachedLyrics = useMoodlyStore((s) => s.cachedLyrics)
   const activeLyrics = useMoodlyStore((s) => s.shared.lyrics)
+  const activeTrack = useMoodlyStore((s) => s.shared.playback.track)
+  const lookupStatus = useMoodlyStore((s) => s.lyricsLookupStatus)
   const persistenceReady = useMoodlyStore((s) => s.shared.persistenceReady)
   const importLyricsFile = useMoodlyStore((s) => s.importLyricsFile)
   const importLyricsText = useMoodlyStore((s) => s.importLyricsText)
@@ -25,6 +27,8 @@ export function LyricsTray({ onClose }: LyricsTrayProps) {
   const deleteCachedLyrics = useMoodlyStore((s) => s.deleteCachedLyrics)
   const clearActiveLyrics = useMoodlyStore((s) => s.clearActiveLyrics)
   const refreshCachedLyrics = useMoodlyStore((s) => s.refreshCachedLyrics)
+  const setLyricsAutoFetchEnabled = useMoodlyStore((s) => s.setLyricsAutoFetchEnabled)
+  const fetchLyricsOnlineNow = useMoodlyStore((s) => s.fetchLyricsOnlineNow)
 
   useEffect(() => {
     if (persistenceReady) {
@@ -76,6 +80,27 @@ export function LyricsTray({ onClose }: LyricsTrayProps) {
           <div className="flex items-center gap-4">
             <button
               type="button"
+              onClick={() => void setLyricsAutoFetchEnabled(!lookupStatus.enabled)}
+              className={`font-mono-ui cursor-pointer border-b pb-0.5 text-[10px] tracking-[0.18em] transition-colors ${
+                lookupStatus.enabled
+                  ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                  : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+              }`}
+            >
+              {lookupStatus.enabled ? 'AUTO-FETCH ON' : 'AUTO-FETCH OFF'}
+            </button>
+            {activeTrack ? (
+              <button
+                type="button"
+                disabled={lookupStatus.phase === 'searching'}
+                onClick={() => void fetchLyricsOnlineNow()}
+                className="font-mono-ui cursor-pointer text-[10px] tracking-[0.18em] text-[var(--mood-muted)] hover:text-[var(--mood-ink)] disabled:opacity-40"
+              >
+                {lookupStatus.phase === 'searching' ? 'SEARCHING...' : 'FETCH ONLINE'}
+              </button>
+            ) : null}
+            <button
+              type="button"
               disabled={importing || !persistenceReady}
               onClick={() => void handleImportFile()}
               className="font-mono-ui cursor-pointer border-b border-[var(--mood-accent)] pb-0.5 text-[10px] tracking-[0.18em] text-[var(--mood-ink)] transition-opacity hover:opacity-80 disabled:opacity-40"
@@ -124,7 +149,11 @@ export function LyricsTray({ onClose }: LyricsTrayProps) {
 
         <div className="flex items-center justify-between">
           <span className="font-mono-ui text-[9px] tracking-[0.16em] text-[var(--mood-muted)]/75">
-            {persistenceReady ? 'SQLITE CACHE READY · LOCAL ONLY' : 'SQLITE UNAVAILABLE'}
+            {lookupStatus.message
+              ? lookupStatus.message.toUpperCase()
+              : persistenceReady
+                ? 'LRCLIB (LRCLIB.NET) · 30D SQLITE CACHE'
+                : 'SQLITE UNAVAILABLE'}
           </span>
           <button
             type="submit"

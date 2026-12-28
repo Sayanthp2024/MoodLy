@@ -24,7 +24,7 @@ export interface LocalAdapterCallbacks {
   readonly onError: (message: string) => void
 }
 
-const FEATURE_PUBLISH_INTERVAL_MS = 85
+const FEATURE_PUBLISH_INTERVAL_MS = 45
 
 /**
  * Local music playback adapter backed by HTMLAudioElement + Web Audio API AnalyserNode.

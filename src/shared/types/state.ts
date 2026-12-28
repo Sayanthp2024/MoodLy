@@ -10,13 +10,14 @@ import type { FloatingOverlayConfig, WindowStatusSnapshot } from './window'
  */
 export interface SharedAppState {
   readonly revision: number
-  readonly stage: 'stage-3-local-audio'
+  readonly stage: 'stage-5-motion'
   readonly mood: EffectiveMoodState
   readonly typography: TypographyOverrides
   readonly floating: FloatingOverlayConfig
   readonly playback: PlaybackState
   readonly lyrics: LyricsDocument | null
   readonly persistenceReady: boolean
+  readonly systemAudioBeatSync: boolean
   readonly windows: WindowStatusSnapshot
 }
 

@@ -2,6 +2,9 @@ import type { MoodId } from './mood'
 
 export type EmphasisLevel = 'whisper' | 'steady' | 'accent' | 'climax'
 
+export const VISUAL_EFFECT_MODES = ['cinema', 'gamer', 'cartoon'] as const
+export type VisualEffectMode = (typeof VISUAL_EFFECT_MODES)[number]
+
 export interface TypographyOverrides {
   /** Null uses the active mood's default variable or static weight. */
   readonly weight: number | null
@@ -13,6 +16,10 @@ export interface TypographyOverrides {
   readonly useExperimentalFace: boolean
   /** Forces italic rendering when supported by the active typeface. */
   readonly italic: boolean
+  /** Enables mood-based atmospheric particle/lighting ambience layer across presentation modes. */
+  readonly ambienceEnabled: boolean
+  /** Active visual treatment: default cinema, neon cyber gamer HUD, or cel-shaded cartoon pop-art. */
+  readonly visualEffect: VisualEffectMode
 }
 
 export interface ComputedTypographyStyle {

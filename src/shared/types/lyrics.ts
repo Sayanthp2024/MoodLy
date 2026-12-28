@@ -65,3 +65,20 @@ export interface LyricsImportTextInput {
 export type LyricsImportFileResult =
   | { readonly status: 'cancelled' }
   | { readonly status: 'imported'; readonly summary: CachedLyricsSummary }
+
+export type LyricsLookupPhase =
+  | 'idle'
+  | 'searching'
+  | 'found'
+  | 'not-found'
+  | 'instrumental'
+  | 'error'
+  | 'disabled'
+
+export interface LyricsLookupStatusSnapshot {
+  readonly phase: LyricsLookupPhase
+  readonly enabled: boolean
+  readonly trackId: string | null
+  readonly providerName: string | null
+  readonly message: string | null
+}

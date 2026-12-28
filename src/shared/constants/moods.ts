@@ -16,7 +16,9 @@ export const DEFAULT_TYPOGRAPHY_OVERRIDES: TypographyOverrides = Object.freeze({
   trackingOffsetEm: 0,
   scale: 1,
   useExperimentalFace: false,
-  italic: false
+  italic: false,
+  ambienceEnabled: true,
+  visualEffect: 'cinema'
 })
 
 export const DEFAULT_FLOATING_CONFIG: FloatingOverlayConfig = Object.freeze({
@@ -138,7 +140,7 @@ export const MOOD_PROFILES: Readonly<Record<MoodId, MoodProfile>> = Object.freez
       supportsItalic: false,
       defaultItalic: false,
       defaultTrackingEm: 0.015,
-      defaultLineHeight: 0.9,
+      defaultLineHeight: 1.02,
       uppercaseByDefault: true
     },
     palette: {
@@ -267,7 +269,7 @@ export const MOOD_PROFILES: Readonly<Record<MoodId, MoodProfile>> = Object.freez
       supportsItalic: false,
       defaultItalic: false,
       defaultTrackingEm: -0.015,
-      defaultLineHeight: 0.86,
+      defaultLineHeight: 1.0,
       uppercaseByDefault: true
     },
     palette: {

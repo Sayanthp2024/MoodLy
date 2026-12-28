@@ -1,6 +1,6 @@
-# MOODLY — Architecture Decisions (Stages 1–3)
+# MOODLY — Architecture Decisions (Stages 1–5)
 
-This document records the architectural decisions, security boundaries, and explicit stage boundaries across **Stage 1 (Foundation & Application Shell)**, **Stage 2 (SQLite Persistence & Lyrics Engine)**, and **Stage 3 (Local Music Adapter)**.
+This document records the architectural decisions, security boundaries, and stage progress across **Stage 1 (Shell)** through **Stage 5 (Mood Engine, GSAP Choreography & Three.js Shaders)**.
 
 ## 1. Environment Baseline
 
@@ -8,78 +8,70 @@ This document records the architectural decisions, security boundaries, and expl
 - **Host Node.js:** `v22.17.1` / **npm:** `10.9.2`
 - **Electron Runtime (verified):** Electron `45.8.2`, Chromium `156.0.8078.159`, embedded Node `24.24.0` (`win32` / `x64`, SQLite `3.54.1`)
 - **Tooling notes:**
-  - `python.exe` is inaccessible via its Windows alias. Built-in `node:sqlite` (`DatabaseSync`) eliminates all native addon compilation, Python, `node-gyp`, and ABI rebuild requirements.
-  - Some terminals inherit `ELECTRON_RUN_AS_NODE=1`. Unset it (`Remove-Item Env:ELECTRON_RUN_AS_NODE`) before running Electron GUI commands if startup fails with `Cannot read properties of undefined (reading 'requestSingleInstanceLock')`.
+  - `python.exe` is inaccessible via its Windows alias; built-in `node:sqlite` eliminates native addon compilation.
+  - Clear `ELECTRON_RUN_AS_NODE` if a terminal inherits it before running Electron GUI commands.
 
 ## 2. Modular Architecture
 
 ```
 src/
 ├── shared/
-│   ├── types/                 Pure TS domain contracts (mood, typography, track, lyrics, window, state, ipc)
-│   ├── constants/             Canonical mood registry + frozen IPC channel allowlist + media scheme
-│   ├── lyrics/                Pure LRC/plain-text parser + binary-search sync engine & clock anchor math
+│   ├── types/                 Pure TS contracts (mood, typography, track, lyrics, spotify, window, state, ipc)
+│   ├── constants/             Canonical mood registry, frozen IPC allowlist, media scheme, Spotify defaults
+│   ├── mood/                  Offline lexical sentiment scorer, audio+lyric fusion, lyrical emphasis classifier
+│   ├── lyrics/                Pure LRC/plain-text parser + binary-search sync engine & monotonic anchor math
 │   └── validation/            Zero-dependency strict runtime validators for every IPC payload
 ├── main/
-│   ├── index.ts               App lifecycle, single-instance lock, privileged scheme, SQLite bootstrap, recovery hotkey
-│   ├── audio/                 `moodly-media://` Range streaming registry + sibling `.lrc` discovery + pure metadata/range utils
-│   ├── security/              Pure CSP/URL guards (`csp.ts`), session hardening, sender validation
-│   ├── persistence/           `node:sqlite` DatabaseSync wrapper, migrations, preferences/lyrics/mood/track repositories
-│   ├── lyrics/                Secure file/text ingestion service + licensed provider interface (no scraping)
+│   ├── index.ts               Lifecycle, single-instance lock, privileged scheme, SQLite/Spotify/SMTC bootstrap, hotkey
+│   ├── audio/                 `moodly-media://` Range streaming registry + sibling `.lrc` discovery + pure utils
+│   ├── system-media/          Zero-setup Windows SMTC WinRT worker (`WindowsMediaSessionService`) + pure parsers
+│   ├── spotify/               PKCE/payload helpers + main-process `SpotifyService` (OAuth, refresh, artwork proxy)
+│   ├── security/              CSP/URL guards, sender validation, DPAPI `SpotifyTokenVault` (`safeStorage`)
+│   ├── persistence/           `node:sqlite` DatabaseSync wrapper, migrations, preferences/lyrics/mood/track repos
+│   ├── lyrics/                Secure file/text ingestion, `LrcLibLyricsProvider` (public REST API, 30d TTL), `AutoLyricsService`
 │   ├── state/                 Authoritative SharedStateStore mirrored to all open mode windows
 │   ├── windows/               Hardened BrowserWindow builders & multi-mode WindowManager
-│   └── ipc/                   Strictly validated ipcMain handlers (native OS file pickers for audio & lyrics)
+│   └── ipc/                   Strictly validated ipcMain handlers
 ├── preload/
 │   └── index.ts               Frozen, minimal `window.moodly` API exposed via contextBridge (CJS)
 └── renderer/src/
-    ├── store/                 Zustand store synchronized with main-process SharedStateStore + audio telemetry
-    ├── mood/                  Mood resolution enforcing manual-override precedence
+    ├── store/                 Zustand store synchronized with main-process state + audio/Spotify telemetry
+    ├── mood/                  Manual-priority resolver + `useAutoMoodEngine` fused classifier hook
     ├── typography/            Dynamic font axis / tracking / emphasis computation engine
     ├── lyrics/                `useSyncedLyrics` rAF hook driven by main-process playback anchors
-    ├── integrations/
-    │   └── local/             `LocalMusicAdapter` (HTMLAudioElement + Web Audio API), pure DSP extractor, controller hook
-    ├── animation/             Stage 5 boundary (GSAP motion personality presets)
-    ├── components/            Audio-reactive `StageAtmosphere`, `AudioTray`, `LyricsTray`
-    └── modes/                 player/, floating/, wallpaper/ presentation windows
+    ├── integrations/local/    `LocalMusicAdapter` (HTMLAudioElement + post-analyzer GainNode + Web Audio DSP)
+    ├── animation/             GSAP kinetic typography choreography engine (6 distinct mood personalities)
+    ├── components/            Audio-reactive `StageAtmosphere`, `MoodAmbienceCanvas`, `AudioTray`, `SpotifyTray`, `LyricsTray`
+    └── modes/                 player/, floating/, wallpaper/ (`MoodShaderCanvas` Three.js GLSL backdrop)
 ```
 
-## 3. Local Music Streaming & Security Model (Stage 3)
+## 3. Stage 5 — Mood Engine, GSAP Choreography & Three.js Shaders
 
-- **Zero raw filesystem exposure:** The renderer never receives or passes local filesystem paths. Audio files (`MP3`, `FLAC`, `WAV`, `M4A`, `OGG`) are picked via native OS `dialog.showOpenDialog` in the main process (or reloaded by `trackId` from `tracks`).
-- **Allowlisted Custom Protocol (`moodly-media://track/<token>`):**
-  - Registered via `protocol.registerSchemesAsPrivileged` before `app.whenReady()` with `standard: true`, `secure: true`, `stream: true`, `corsEnabled: true`, and `bypassCSP: false`.
-  - CSP explicitly allows only `media-src 'self' moodly-media:` (keeping `connect-src 'none'` in production).
-  - Random 128-bit hex tokens map strictly to user-selected regular files in memory (`LocalMediaRegistry`); unknown hosts, malformed paths, or unregistered tokens return `403`/`404`.
-  - Streams via Node `createReadStream` + `Readable.toWeb` with full **HTTP `Range` (`206 Partial Content`)** support for instantaneous seeking across large lossless FLAC/WAV files.
-- **Web Audio API Analysis (`src/renderer/src/integrations/local/`):**
-  - Only **Player Mode** mounts the single `<audio>` element and `AudioContext` (`AnalyserNode`, `fftSize = 1024`) to prevent multi-window echo.
-  - Pure DSP helper (`audio-features.ts`) extracts normalized `energy`, spectral centroid `brightness`, `transientStrength`, acoustic `valence` proxy, and adaptive onset `bpm` estimate.
-  - Throttled (~12 Hz) `AudioFeatureSnapshot` telemetry publishes via a validated one-way IPC channel (`moodly:audio:publish-features`) strictly while playing; main broadcasts to auxiliary windows (`floating`, `wallpaper`) without incrementing `SharedAppState.revision`.
-- **Automatic Sibling `.lrc` Discovery:** When opening an audio file, the main process checks only the same directory for `<basename>.lrc` (regular file, `<= 512 KiB`). If present, it parses, caches linked to the track's deterministic `local:<hash>` ID, and loads it immediately alongside the audio.
-- **Metadata note:** Stage 3 extracts `Artist - Title` cleanly from filenames and persists exact decoded track durations from `<audio>` `loadedmetadata`. Embedded ID3/Vorbis/MP4 artwork/tag parsing is intentionally deferred to avoid adding a binary/parser dependency before needed.
+- **Mood Engine (`src/shared/mood/` + `useAutoMoodEngine.ts`):**
+  - Combines deterministic offline lexical lyric sentiment (`sentiment.ts`, zero API keys or external network calls) with real-time Web Audio acoustic features (`fusion.ts`: `0.55` lyrics + `0.45` audio when both present).
+  - Manual mood overrides always take priority over automatic classification and persist both globally (`user_preferences`) and per-track (`mood_overrides`).
+  - Clicking **`AUTO`** in the mood rail sets `manualOverride = null`, activating live fused classification across Player, Floating, and Wallpaper windows simultaneously.
+- **Lyrical Emphasis (`emphasis.ts`):** Classifies each active cue as `whisper`, `steady`, `accent`, or `climax` from punctuation, casing, phrase brevity, and acoustic energy — driving dynamic typography scale, tracking, opacity, and animation intensity.
+- **GSAP Choreography (`src/renderer/src/animation/gsap-choreography.ts`):**
+  - Six bespoke entrance personalities (`romantic` Velvet Drift, `melancholic` Still Water, `energetic` Cut To Beat, `happy` Solar Bounce, `dreamy` Tidal Vapor, `intense` Shutter Strike using `clipPath` reveal).
+  - Uses `gsap.context()` cleanup on every cue change and respects `prefers-reduced-motion`.
+- **Three.js Wallpaper Shaders (`src/renderer/src/modes/wallpaper/MoodShaderCanvas.tsx`):**
+  - Single fullscreen quad running a custom GLSL domain-warped FBM pigment shader with integrated film grain and optical vignette.
+  - Smoothly lerps mood palette colors and reacts to live `energy`, `brightness`, and `transientStrength`.
+  - Caps DPR at `1.75`, disposes geometry/material/renderer cleanly on unmount, and falls back to `StageAtmosphere` if WebGL is unavailable or context is lost.
 
-## 4. SQLite Persistence (Stages 2–3)
+## 4. Security & Typography Summary
 
-Database path: `path.join(app.getPath('userData'), 'moodly.sqlite')` (WAL mode, `foreign_keys = ON`, `busy_timeout = 5000`).
+- **Strict Electron hardening:** `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, `webSecurity: true`, `webviewTag: false`, CJS preload, production CSP (`script-src 'self'`, `font-src 'self'`, `img-src 'self' data:`, `media-src 'self' moodly-media:`, `connect-src 'none'`), zero raw path/token exposure to renderer, DPAPI `safeStorage` token vault, explicit `127.0.0.1` loopback PKCE, and global `Ctrl+Shift+M` click-through lock recovery.
+- **Bundled OFL-1.1 typefaces:** `Anton`, `Bodoni Moda Variable`, `Instrument Serif`, `Syne Variable`, `Cormorant Garamond Variable`, `Archivo Black` (no `Inter`, `Poppins`, or `Roboto`).
 
-- `schema_migrations`: Transactional schema versioning.
-- `user_preferences`: Last selected mood, typography overrides, floating overlay opacity/scale/lock settings, and active cached lyrics ID (re-validated on load).
-- `tracks`: Local track metadata and main-process-only `local_path` (omitted from renderer `LocalTrackSummary` objects).
-- `lyrics_cache`: Raw content, parsed lines JSON, metadata, attribution, timing offset (`offset_ms`), and optional `expires_at_ms` TTL.
-- `mood_overrides`: Per-track manual mood override table prepared for Stage 5.
-
-## 5. Lyrics Engine, Security & Bundled Fonts
-
-- **Lyrics (`src/shared/lyrics/`):** Variable-precision LRC timestamps, multi-timestamp expansion, metadata/offset tags, instrumental break cues, plain-text fallback, and $O(\log n)$ binary-search sync. No Spotify internal lyrics scraping.
-- **Hardened Windows:** Every `BrowserWindow` uses `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, `webSecurity: true`, `webviewTag: false`, CJS preload, strict CSP, deny-by-default permissions, popup/navigation blocking, and IPC sender origin checks.
-- **Floating Mode:** Transparent frameless always-on-top DWM overlay (`#00000000`) with click-through lock recoverable via Player Mode or global `Ctrl+Shift+M`.
-- **Typography:** Six self-hosted **`OFL-1.1`** Fontsource packages (`Anton`, `Bodoni Moda Variable`, `Instrument Serif`, `Syne Variable`, `Cormorant Garamond Variable`, `Archivo Black`). `Inter`, `Poppins`, and `Roboto` are excluded.
-
-## 6. Stage Status
+## 5. Stage Status
 
 - **Stage 1 (Done):** Electron + React + TypeScript + Vite + Tailwind v4 shell, hardened multi-window manager, strict IPC bridge, bundled OFL fonts, typography engine.
-- **Stage 2 (Done):** `node:sqlite` persistence & migrations, LRC/plain-text parser, binary-search sync engine, native file import & paste tray, SQLite cache management, preview playback clock across all three modes.
-- **Stage 3 (Done):** Local Music Adapter (`MP3`/`FLAC`/`WAV`/`M4A`/`OGG`), allowlisted `moodly-media://` Range streaming protocol, `TrackRepository`, automatic sibling `.lrc` discovery, Web Audio API feature extraction, audio-reactive atmosphere, and unified multi-window playback transport.
-- **Stage 4 (Next):** Spotify Adapter (OAuth PKCE, Windows `safeStorage` token storage, metadata/artwork/playback state sync).
-- **Stage 5:** Automatic Mood Engine fusion (audio + lyric sentiment with manual override priority), GSAP timeline choreography, Three.js Wallpaper Mode shaders.
-- **Stage 6:** `electron-builder` Windows packaging & installer verification.
+- **Stage 2 (Done):** `node:sqlite` persistence & migrations, LRC/plain-text parser, binary-search sync engine, import & cache tray, preview clock.
+- **Stage 3 (Done):** Local Music Adapter (`MP3`/`FLAC`/`WAV`/`M4A`/`OGG`), `moodly-media://` Range streaming, sibling `.lrc` discovery, Web Audio DSP with post-analyzer `GainNode`, `backgroundThrottling: false` on Player.
+- **Stage 4 (Done):** Spotify OAuth PKCE adapter (`127.0.0.1` loopback), DPAPI `safeStorage` vault, main-process artwork proxy, playback sync, `SpotifyTray`.
+- **Stage 4b (Done):** Zero-setup **Windows Media Session (SMTC)** companion adapter via official WinRT `GlobalSystemMediaTransportControls` (persistent hidden PowerShell worker with static script, zero scraping, instant Spotify Free detection, thumbnails as bounded `data:` URIs, OS play/pause/seek, deterministic `smtc:<hash>` IDs for caching lyrics & mood overrides).
+- **Stage 4c (Done):** Automatic runtime lyrics fetching via **LRCLIB** (`src/main/lyrics/lrclib-provider.ts` + `auto-lyrics-service.ts`): main-process only (renderer keeps `connect-src 'none'`), proper `User-Agent`, exact + cleaned-title/strict-duration fallback matching, `LRCLIB (lrclib.net)` attribution, 30-day SQLite TTL cache, 10-minute negative cache, stale-track race guard, and `AUTO-FETCH ON/OFF` + manual `FETCH` controls. Never scrapes Spotify's internal lyrics.
+- **Stage 5 (Done):** Fused automatic Mood Engine (audio + lexical lyric sentiment with manual override priority), `AUTO` rail mode, per-track override persistence, GSAP kinetic choreography, Three.js Wallpaper Mode GLSL shaders, dedicated **`EFFECTS`** tray (`CINEMA`, **`GAMER`** neon grid/RGB/HUD diamonds, **`CARTOON`** speed lines/halftone/cel-shaded starbursts), `AMBIENCE` toggle, and opt-in audio-only Windows WASAPI loopback **`BEATS`** sync.
+- **Stage 6 (Next):** `electron-builder` Windows packaging, app icons/metadata, and installer verification.

@@ -3,8 +3,15 @@ import { join } from 'node:path'
 import { ALLOWED_UNLOCK_SHORTCUT } from '@shared/index'
 import { LocalMediaRegistry, registerMoodlyMediaScheme } from './audio/media-registry'
 import { registerIpcHandlers } from './ipc/register-ipc'
+import { AutoLyricsService } from './lyrics/auto-lyrics-service'
 import { initializePersistence, type PersistenceContext } from './persistence'
-import { installDefaultSessionSecurity } from './security/policies'
+import {
+  installDefaultSessionSecurity,
+  installSystemAudioLoopbackHandler
+} from './security/policies'
+import { SpotifyTokenVault } from './security/token-vault'
+import { SpotifyService } from './spotify/spotify-service'
+import { WindowsMediaSessionService } from './system-media/smtc-service'
 import { SharedStateStore } from './state/shared-state'
 import { WindowManager } from './windows/window-manager'
 
@@ -19,6 +26,8 @@ if (!hasSingleInstanceLock) {
   let windowManager: WindowManager | null = null
   let persistence: PersistenceContext | null = null
   let stateStore: SharedStateStore | null = null
+  let spotifyService: SpotifyService | null = null
+  let smtcService: WindowsMediaSessionService | null = null
   const mediaRegistry = new LocalMediaRegistry()
 
   app.setName('MOODLY')
@@ -34,6 +43,10 @@ if (!hasSingleInstanceLock) {
 
   app.on('will-quit', () => {
     globalShortcut.unregisterAll()
+    smtcService?.dispose()
+    smtcService = null
+    spotifyService?.dispose()
+    spotifyService = null
     persistence?.close()
     persistence = null
   })
@@ -85,12 +98,41 @@ if (!hasSingleInstanceLock) {
       },
       stateStore
     )
+    installSystemAudioLoopbackHandler(windowManager.getEntryFileUrl())
 
     stateStore.subscribe((nextState) => {
       windowManager?.broadcastState(nextState)
     })
 
-    registerIpcHandlers(stateStore, windowManager, persistence, mediaRegistry)
+    if (persistence) {
+      const vault = new SpotifyTokenVault(persistence.preferences)
+      spotifyService = new SpotifyService(vault, stateStore, persistence, (status) => {
+        windowManager?.broadcastSpotifyStatus(status)
+      })
+    }
+
+    smtcService = new WindowsMediaSessionService(stateStore, persistence, (status) => {
+      windowManager?.broadcastSystemMediaStatus(status)
+    })
+
+    const autoLyricsService = new AutoLyricsService(stateStore, persistence, (status) => {
+      windowManager?.broadcastLyricsLookupStatus(status)
+    })
+
+    stateStore.subscribe((nextState) => {
+      autoLyricsService.handleStateSnapshot(nextState)
+    })
+
+    registerIpcHandlers(
+      stateStore,
+      windowManager,
+      persistence,
+      mediaRegistry,
+      spotifyService,
+      smtcService,
+      autoLyricsService
+    )
+    smtcService.startIfEnabled()
 
     // Global recovery shortcut so users can always restore mouse interaction
     // when Floating Mode is locked click-through.
