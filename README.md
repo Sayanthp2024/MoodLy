@@ -9,6 +9,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Sayanthp2024/MoodLy/releases/latest"><img alt="Download Windows x64" src="https://img.shields.io/badge/Download-.exe%20(Windows%20x64)-C94B5E?style=for-the-badge" /></a>
+</p>
+
+<p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-C94B5E?style=flat-square" /></a>
   <img alt="Platform: Windows x64" src="https://img.shields.io/badge/Platform-Windows%20x64-1F2937?style=flat-square" />
   <img alt="Electron 45" src="https://img.shields.io/badge/Electron-45.8-47848F?style=flat-square" />
@@ -101,6 +105,14 @@ MOODLY ships with **zero** default UI fonts (`Inter`, `Poppins`, `Roboto`) for l
 ### Prerequisites
 - **Windows 10/11 (x64)** — required for SMTC (`Spotify Free` detection), Windows DPAPI token storage, and WASAPI loopback `REACTIVE` audio
 - **Node.js 22+** and **npm 10+**
+
+### Download Prebuilt Windows `.exe`
+
+Download the latest release directly from [**GitHub Releases**](https://github.com/Sayanthp2024/MoodLy/releases/latest):
+- **`MOODLY-Setup-0.1.0-x64.exe`** — NSIS installer (desktop & Start Menu shortcuts, selectable install directory)
+- **`MOODLY-Portable-0.1.0-x64.exe`** — Single-file portable executable (no install required)
+
+> Builds are currently **unsigned** (no code-signing certificate configured), so Windows SmartScreen may prompt *More info → Run anyway* on first launch.
 
 ### Run from Source
 
