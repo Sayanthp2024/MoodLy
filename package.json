@@ -4,8 +4,30 @@
   "description": "MOODLY — Mood-aware cinematic desktop lyrics application",
   "private": true,
   "main": "./out/main/index.js",
-  "author": "MOODLY",
-  "license": "UNLICENSED",
+  "author": "Sayanthp2024",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Sayanthp2024/MoodLy.git"
+  },
+  "homepage": "https://github.com/Sayanthp2024/MoodLy#readme",
+  "bugs": {
+    "url": "https://github.com/Sayanthp2024/MoodLy/issues"
+  },
+  "keywords": [
+    "electron",
+    "react",
+    "typescript",
+    "lyrics",
+    "music-visualizer",
+    "desktop-app",
+    "spotify",
+    "smtc",
+    "lrclib",
+    "threejs",
+    "gsap",
+    "windows"
+  ],
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
