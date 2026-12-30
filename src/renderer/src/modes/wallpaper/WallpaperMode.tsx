@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { detectLyricalEmphasis, MOOD_PROFILES } from '@shared/index'
+import {
+  detectLyricalEmphasis,
+  MOOD_LIST,
+  MOOD_PROFILES,
+  VISUAL_EFFECT_MODES
+} from '@shared/index'
 import { animateLyricEntrance } from '../../animation'
 import { MoodAmbienceCanvas } from '../../components/MoodAmbienceCanvas'
 import { useSyncedLyrics } from '../../lyrics'
@@ -13,11 +18,15 @@ import { MoodShaderCanvas } from './MoodShaderCanvas'
  */
 export function WallpaperMode() {
   const [showExitHint, setShowExitHint] = useState(true)
+  const [stripHovered, setStripHovered] = useState(false)
   const hideTimerRef = useRef<number | null>(null)
   const leadRef = useRef<HTMLHeadingElement | null>(null)
   const echoRef = useRef<HTMLParagraphElement | null>(null)
 
   const shared = useMoodlyStore((s) => s.shared)
+  const setManualMood = useMoodlyStore((s) => s.setManualMood)
+  const updateTypography = useMoodlyStore((s) => s.updateTypography)
+  const setSystemAudioBeatSync = useMoodlyStore((s) => s.setSystemAudioBeatSync)
   const setPresentationModeOpen = useMoodlyStore((s) => s.setPresentationModeOpen)
   const controlPlayback = useMoodlyStore((s) => s.controlPlayback)
   const { document: activeLyrics, frame, isPlaying } = useSyncedLyrics()
@@ -129,6 +138,7 @@ export function WallpaperMode() {
           moodId={activeMoodId}
           variant="wallpaper"
           visualEffect={activeEffect}
+          intensity={shared.typography.ambienceIntensity}
         />
       ) : null}
       {activeEffect === 'gamer' ? (
@@ -146,7 +156,7 @@ export function WallpaperMode() {
 
       <div
         className={`absolute inset-x-10 top-8 z-20 flex items-center justify-between transition-opacity duration-500 ${
-          showExitHint ? 'opacity-100' : 'opacity-0'
+          showExitHint || stripHovered ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
       >
         <span className="font-mono-ui text-[10px] tracking-[0.24em] text-[var(--mood-muted)]">
@@ -202,6 +212,121 @@ export function WallpaperMode() {
           </p>
         ) : null}
       </main>
+
+      {/* Auto-hiding bottom editorial control strip (mood, effects, ambience, intensity, reactive) */}
+      <section
+        aria-label="Wallpaper quick controls"
+        onMouseEnter={() => setStripHovered(true)}
+        onMouseLeave={() => setStripHovered(false)}
+        className={`absolute inset-x-0 bottom-[2px] z-20 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-white/[0.08] bg-[var(--mood-bg)]/80 px-10 py-3 transition-opacity duration-500 ${
+          showExitHint || stripHovered ? 'opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+      >
+        <nav className="flex items-center gap-4 overflow-x-auto" aria-label="Wallpaper mood selector">
+          <button
+            type="button"
+            onClick={() => void setManualMood(null)}
+            className={`font-mono-ui shrink-0 cursor-pointer border-b pb-0.5 text-[10px] tracking-[0.18em] transition-colors ${
+              shared.mood.manualOverride === null
+                ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+            }`}
+          >
+            AUTO
+          </button>
+          {MOOD_LIST.map((mood) => {
+            const active = mood.id === activeMoodId
+            return (
+              <button
+                key={mood.id}
+                type="button"
+                onClick={() => void setManualMood(mood.id)}
+                className={`font-mono-ui flex shrink-0 cursor-pointer items-center gap-1.5 border-b pb-0.5 text-[10px] tracking-[0.16em] transition-colors ${
+                  active
+                    ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                    : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+                }`}
+              >
+                <span className={active ? 'text-[var(--mood-accent)]' : 'opacity-50'}>
+                  {mood.index}
+                </span>
+                <span>{mood.label.toUpperCase()}</span>
+              </button>
+            )
+          })}
+        </nav>
+
+        <div className="flex shrink-0 items-center gap-4">
+          <div className="flex items-center gap-3.5" role="group" aria-label="Wallpaper effect selector">
+            {VISUAL_EFFECT_MODES.map((effect) => {
+              const active = activeEffect === effect
+              return (
+                <button
+                  key={effect}
+                  type="button"
+                  onClick={() => void updateTypography({ visualEffect: effect })}
+                  className={`font-mono-ui shrink-0 cursor-pointer border-b pb-0.5 text-[10px] tracking-[0.16em] transition-colors ${
+                    active
+                      ? effect === 'gamer'
+                        ? 'border-[#00f0ff] text-[#00f0ff]'
+                        : effect === 'cartoon'
+                          ? 'border-[#ffdd33] text-[#ffdd33]'
+                          : 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                      : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+                  }`}
+                >
+                  {effect.toUpperCase()}
+                </button>
+              )
+            })}
+          </div>
+
+          <span className="h-3 w-px bg-white/[0.14]" aria-hidden="true" />
+
+          <button
+            type="button"
+            onClick={() =>
+              void updateTypography({ ambienceEnabled: !shared.typography.ambienceEnabled })
+            }
+            className={`font-mono-ui shrink-0 cursor-pointer border-b pb-0.5 text-[10px] tracking-[0.14em] transition-colors ${
+              shared.typography.ambienceEnabled
+                ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+            }`}
+          >
+            {shared.typography.ambienceEnabled ? 'AMBIENCE ON' : 'AMBIENCE OFF'}
+          </button>
+
+          <label className="font-mono-ui flex shrink-0 items-center gap-2 whitespace-nowrap text-[10px] tracking-[0.13em] text-[var(--mood-muted)]">
+            <span>INT {Math.round(shared.typography.ambienceIntensity * 100)}%</span>
+            <input
+              type="range"
+              aria-label="Wallpaper ambience intensity"
+              min={0.25}
+              max={1}
+              step={0.05}
+              value={shared.typography.ambienceIntensity}
+              onChange={(e) =>
+                void updateTypography({ ambienceIntensity: Number(e.target.value) })
+              }
+              className="moodly-slider"
+            />
+          </label>
+
+          <button
+            type="button"
+            onClick={() => void setSystemAudioBeatSync(!shared.systemAudioBeatSync)}
+            title="Capture Windows output audio in memory for live music-reactive visuals"
+            className={`font-mono-ui shrink-0 cursor-pointer border-b pb-0.5 text-[10px] tracking-[0.14em] transition-colors ${
+              shared.systemAudioBeatSync
+                ? 'border-[var(--mood-accent)] text-[var(--mood-accent)]'
+                : 'border-transparent text-[var(--mood-muted)] hover:text-[var(--mood-ink)]'
+            }`}
+          >
+            {shared.systemAudioBeatSync ? 'REACTIVE ON' : 'REACTIVE'}
+          </button>
+        </div>
+      </section>
 
       {activeLyrics?.format === 'lrc' ? (
         <div

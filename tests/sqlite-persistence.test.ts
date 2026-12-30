@@ -41,6 +41,7 @@ describe('SQLite persistence layer (node:sqlite)', () => {
       useExperimentalFace: true,
       italic: true,
       ambienceEnabled: false,
+      ambienceIntensity: 0.6,
       visualEffect: 'cartoon'
     })
     prefs.saveFloatingConfig({
@@ -55,6 +56,7 @@ describe('SQLite persistence layer (node:sqlite)', () => {
     const loaded = prefs.loadShellPreferences()
     expect(loaded.manualMood).toBe('dreamy')
     expect(loaded.typography.weight).toBe(600)
+    expect(loaded.typography.ambienceIntensity).toBe(0.6)
     expect(loaded.typography.visualEffect).toBe('cartoon')
     expect(loaded.floating.opacity).toBe(0.8)
     expect(loaded.activeLyricsTrackId).toBe('lrc:abc123')

@@ -98,8 +98,19 @@ export class WindowManager {
     if (!win || win.isDestroyed()) {
       return
     }
-    win.setAlwaysOnTop(config.alwaysOnTop, config.alwaysOnTop ? 'screen-saver' : 'normal')
-    win.setIgnoreMouseEvents(config.clickThrough, { forward: true })
+    const isWayland = process.platform === 'linux' && Boolean(process.env['WAYLAND_DISPLAY'])
+    try {
+      const level = config.alwaysOnTop
+        ? isWayland
+          ? 'floating'
+          : 'screen-saver'
+        : 'normal'
+      win.setAlwaysOnTop(config.alwaysOnTop, level)
+      // Wayland compositors may disallow forwarded click-through events; ignore gracefully.
+      win.setIgnoreMouseEvents(config.clickThrough, { forward: !isWayland })
+    } catch {
+      // Non-fatal platform compositor limitation.
+    }
   }
 
   openMode(mode: PresentationMode): BrowserWindow {

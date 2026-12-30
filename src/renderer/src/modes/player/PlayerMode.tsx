@@ -21,9 +21,9 @@ import { computeTypographyStyle, moodToCssVariables } from '../../typography'
 type OpenTray = 'none' | 'audio' | 'spotify' | 'lyrics' | 'effects' | 'typography'
 
 const EFFECT_DESCRIPTIONS = {
-  cinema: 'MOOD-MATCHED FILM ATMOSPHERE',
-  gamer: 'NEON CYBER GRID · RGB SPLIT · DIAMOND BEAT HUD',
-  cartoon: 'SPEED LINES · HALFTONE · CEL-SHADED POP'
+  cinema: 'FILM ATMOSPHERE',
+  gamer: 'NEON GRID · RGB SPLIT',
+  cartoon: 'SPEED LINES · HALFTONE'
 } as const
 
 function CaptionButton({
@@ -224,6 +224,7 @@ export function PlayerMode() {
           moodId={activeMoodId}
           variant="player"
           visualEffect={activeEffect}
+          intensity={shared.typography.ambienceIntensity}
         />
       ) : null}
       {activeEffect === 'gamer' ? (
@@ -609,7 +610,7 @@ export function PlayerMode() {
       {openTray === 'effects' ? (
         <section
           aria-label="Visual effects and beat controls"
-          className="relative z-20 flex flex-wrap items-center gap-x-6 gap-y-2.5 border-t border-white/[0.08] bg-[var(--mood-surface)]/92 px-10 py-3 md:px-14"
+          className="relative z-20 flex flex-wrap items-center gap-x-5 gap-y-2.5 border-t border-white/[0.08] bg-[var(--mood-surface)]/92 px-10 py-3 md:px-14"
         >
           <div className="flex items-center gap-4" role="group" aria-label="Visual style mode">
             {(['cinema', 'gamer', 'cartoon'] as const).map((effect) => {
@@ -650,6 +651,22 @@ export function PlayerMode() {
           >
             {shared.typography.ambienceEnabled ? 'AMBIENCE ON' : 'AMBIENCE OFF'}
           </button>
+
+          <label className="font-mono-ui flex shrink-0 items-center gap-2.5 whitespace-nowrap text-[10px] tracking-[0.14em] text-[var(--mood-muted)]">
+            <span>INTENSITY {Math.round(shared.typography.ambienceIntensity * 100)}%</span>
+            <input
+              type="range"
+              aria-label="Ambience intensity"
+              min={0.25}
+              max={1}
+              step={0.05}
+              value={shared.typography.ambienceIntensity}
+              onChange={(e) =>
+                void updateTypography({ ambienceIntensity: Number(e.target.value) })
+              }
+              className="moodly-slider"
+            />
+          </label>
 
           <button
             type="button"

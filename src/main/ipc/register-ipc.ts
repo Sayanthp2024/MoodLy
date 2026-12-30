@@ -29,7 +29,7 @@ import { armSystemAudioLoopback, clearSystemAudioLoopbackArm } from '../security
 import { assertTrustedIpcSender } from '../security/sender-guard'
 import type { AutoLyricsService } from '../lyrics/auto-lyrics-service'
 import type { SpotifyService } from '../spotify/spotify-service'
-import type { WindowsMediaSessionService } from '../system-media/smtc-service'
+import type { SystemMediaSessionAdapter } from '../system-media'
 import type { SharedStateStore } from '../state/shared-state'
 import type { WindowManager } from '../windows/window-manager'
 
@@ -39,7 +39,7 @@ export function registerIpcHandlers(
   persistence: PersistenceContext | null,
   mediaRegistry: LocalMediaRegistry,
   spotifyService: SpotifyService | null,
-  smtcService: WindowsMediaSessionService,
+  smtcService: SystemMediaSessionAdapter,
   autoLyricsService: AutoLyricsService
 ): void {
   const entryFileUrl = windowManager.getEntryFileUrl()
@@ -531,7 +531,9 @@ export function registerIpcHandlers(
     guard(event)
     const enabled = validateBoolean(rawEnabled, 'enabled')
     if (enabled && process.platform !== 'win32') {
-      throw new Error('System audio beat sync is only supported on Windows.')
+      throw new Error(
+        'System audio loopback is currently Windows-only; local audio files still provide full Web Audio reactivity on Linux.'
+      )
     }
     if (enabled) {
       armSystemAudioLoopback()

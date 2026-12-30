@@ -36,6 +36,7 @@ describe('IPC runtime validation schemas', () => {
         useExperimentalFace: true,
         italic: false,
         ambienceEnabled: false,
+        ambienceIntensity: 0.65,
         visualEffect: 'gamer'
       })
     ).toEqual({
@@ -45,8 +46,11 @@ describe('IPC runtime validation schemas', () => {
       useExperimentalFace: true,
       italic: false,
       ambienceEnabled: false,
+      ambienceIntensity: 0.65,
       visualEffect: 'gamer'
     })
+    expect(() => validateTypographyPatch({ ambienceIntensity: 0.1 })).toThrow(IpcValidationError)
+    expect(() => validateTypographyPatch({ ambienceIntensity: 1.5 })).toThrow(IpcValidationError)
     expect(validateTypographyPatch({ visualEffect: 'cartoon' })).toEqual({
       visualEffect: 'cartoon'
     })

@@ -1,6 +1,6 @@
 {
   "name": "moodly",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MOODLY — Mood-aware cinematic desktop lyrics application",
   "private": true,
   "main": "./out/main/index.js",
@@ -26,7 +26,8 @@
     "lrclib",
     "threejs",
     "gsap",
-    "windows"
+    "windows",
+    "linux"
   ],
   "scripts": {
     "dev": "electron-vite dev",
@@ -39,7 +40,8 @@
     "test:watch": "vitest",
     "verify": "npm run typecheck && npm run test && npm run build",
     "dist:dir": "npm run build && electron-builder --win --dir",
-    "dist:win": "npm run build && electron-builder --win"
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:linux": "npm run build && electron-builder --linux"
   },
   "dependencies": {
     "@fontsource-variable/bodoni-moda": "^6.0.0",
@@ -48,6 +50,9 @@
     "@fontsource/anton": "^6.0.1",
     "@fontsource/archivo-black": "^6.0.0",
     "@fontsource/instrument-serif": "^6.0.0",
+    "@fontsource/orbitron": "^6.0.0",
+    "@fontsource/oxanium": "^6.0.1",
+    "@fontsource/rajdhani": "^6.0.0",
     "gsap": "^3.15.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

@@ -11,12 +11,19 @@ import {
 } from './security/policies'
 import { SpotifyTokenVault } from './security/token-vault'
 import { SpotifyService } from './spotify/spotify-service'
-import { WindowsMediaSessionService } from './system-media/smtc-service'
+import {
+  createSystemMediaSessionService,
+  type SystemMediaSessionAdapter
+} from './system-media'
 import { SharedStateStore } from './state/shared-state'
 import { WindowManager } from './windows/window-manager'
 
 // Must execute synchronously before app `ready` for streaming + CORS Web Audio support.
 registerMoodlyMediaScheme()
+if (process.platform === 'linux') {
+  // Improves transparent frameless Floating Mode compositing on X11 desktops.
+  app.commandLine.appendSwitch('enable-transparent-visuals')
+}
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock()
 
@@ -27,7 +34,7 @@ if (!hasSingleInstanceLock) {
   let persistence: PersistenceContext | null = null
   let stateStore: SharedStateStore | null = null
   let spotifyService: SpotifyService | null = null
-  let smtcService: WindowsMediaSessionService | null = null
+  let smtcService: SystemMediaSessionAdapter | null = null
   const mediaRegistry = new LocalMediaRegistry()
 
   app.setName('MOODLY')
@@ -111,7 +118,7 @@ if (!hasSingleInstanceLock) {
       })
     }
 
-    smtcService = new WindowsMediaSessionService(stateStore, persistence, (status) => {
+    smtcService = createSystemMediaSessionService(stateStore, persistence, (status) => {
       windowManager?.broadcastSystemMediaStatus(status)
     })
 

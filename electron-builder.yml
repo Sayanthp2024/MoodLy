@@ -39,3 +39,28 @@ nsis:
 
 portable:
   artifactName: MOODLY-Portable-${version}-${arch}.${ext}
+
+linux:
+  icon: build/icon.png
+  category: AudioVideo
+  maintainer: Sayanthp2024 <https://github.com/Sayanthp2024/MoodLy>
+  synopsis: Mood-aware cinematic desktop lyrics
+  description: Transform synchronized lyrics into dynamic typography-driven visual experiences across Player, Floating, and Wallpaper modes.
+  artifactName: MOODLY-${version}-linux-${arch}.${ext}
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+  desktop:
+    entry:
+      Name: MOODLY
+      StartupWMClass: MOODLY
+      Categories: AudioVideo;Audio;Music;
+
+deb:
+  recommends:
+    - playerctl
+

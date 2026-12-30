@@ -190,6 +190,8 @@ while ($true) {
 }
 `
 
+import type { SystemMediaSessionAdapter } from './types'
+
 interface PendingRequest {
   readonly resolve: (line: string) => void
   readonly reject: (err: Error) => void
@@ -201,7 +203,7 @@ interface PendingRequest {
  * Automatically detects live Spotify Free, Apple Music, browser, and desktop player sessions
  * using Windows' official WinRT API without API keys, OAuth, or scraping.
  */
-export class WindowsMediaSessionService {
+export class WindowsMediaSessionService implements SystemMediaSessionAdapter {
   private readonly supported = process.platform === 'win32'
   private enabled: boolean
   private active = false

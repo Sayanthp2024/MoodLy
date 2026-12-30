@@ -139,6 +139,7 @@ export function validateTypographyPatch(value: unknown): Partial<TypographyOverr
       'useExperimentalFace',
       'italic',
       'ambienceEnabled',
+      'ambienceIntensity',
       'visualEffect'
     ],
     'TypographyPatch'
@@ -150,6 +151,7 @@ export function validateTypographyPatch(value: unknown): Partial<TypographyOverr
   let useExperimentalFace: boolean | undefined
   let italic: boolean | undefined
   let ambienceEnabled: boolean | undefined
+  let ambienceIntensity: number | undefined
   let visualEffect: VisualEffectMode | undefined
 
   if ('weight' in value) {
@@ -179,6 +181,14 @@ export function validateTypographyPatch(value: unknown): Partial<TypographyOverr
   if ('ambienceEnabled' in value) {
     ambienceEnabled = validateBoolean(value['ambienceEnabled'], 'ambienceEnabled')
   }
+  if ('ambienceIntensity' in value) {
+    ambienceIntensity = assertFiniteNumberInRange(
+      value['ambienceIntensity'],
+      0.25,
+      1,
+      'ambienceIntensity'
+    )
+  }
   if ('visualEffect' in value) {
     const rawEffect = value['visualEffect']
     if (typeof rawEffect !== 'string' || !VISUAL_EFFECT_SET.has(rawEffect)) {
@@ -194,6 +204,7 @@ export function validateTypographyPatch(value: unknown): Partial<TypographyOverr
     ...(useExperimentalFace !== undefined ? { useExperimentalFace } : {}),
     ...(italic !== undefined ? { italic } : {}),
     ...(ambienceEnabled !== undefined ? { ambienceEnabled } : {}),
+    ...(ambienceIntensity !== undefined ? { ambienceIntensity } : {}),
     ...(visualEffect !== undefined ? { visualEffect } : {})
   }
 }

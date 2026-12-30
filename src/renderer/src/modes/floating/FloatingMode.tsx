@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { detectLyricalEmphasis, MOOD_PROFILES, type MoodId } from '@shared/index'
+import {
+  detectLyricalEmphasis,
+  MOOD_LIST,
+  MOOD_PROFILES,
+  VISUAL_EFFECT_MODES,
+  type MoodId
+} from '@shared/index'
 import { animateLyricEntrance } from '../../animation'
 import { MoodAmbienceCanvas } from '../../components/MoodAmbienceCanvas'
 import { useSyncedLyrics } from '../../lyrics'
@@ -13,6 +19,15 @@ const MOOD_BREATHE_SCALE: Readonly<Record<MoodId, number>> = {
   happy: 0.018,
   dreamy: 0.014,
   intense: 0.022
+}
+
+const SHORT_MOOD_LABELS: Readonly<Record<MoodId, string>> = {
+  romantic: 'ROM',
+  melancholic: 'MEL',
+  energetic: 'ENE',
+  happy: 'HAP',
+  dreamy: 'DRM',
+  intense: 'INT'
 }
 
 const HARMONIC_BAR_COUNT = 9
@@ -33,6 +48,8 @@ export function FloatingMode() {
   const eqBarRefs = useRef<(HTMLSpanElement | null)[]>([])
 
   const shared = useMoodlyStore((s) => s.shared)
+  const setManualMood = useMoodlyStore((s) => s.setManualMood)
+  const updateTypography = useMoodlyStore((s) => s.updateTypography)
   const updateFloatingConfig = useMoodlyStore((s) => s.updateFloatingConfig)
   const setPresentationModeOpen = useMoodlyStore((s) => s.setPresentationModeOpen)
   const setSystemAudioBeatSync = useMoodlyStore((s) => s.setSystemAudioBeatSync)
@@ -50,6 +67,14 @@ export function FloatingMode() {
     shared.playback.source === 'system-media'
       ? shared.playback.track
       : null
+  const activeTrackId = activeTrack?.id ?? activeLyrics?.trackId ?? null
+  const trackChangeSeqRef = useRef({ id: activeTrackId, seq: 0 })
+  if (trackChangeSeqRef.current.id !== activeTrackId) {
+    trackChangeSeqRef.current = {
+      id: activeTrackId,
+      seq: trackChangeSeqRef.current.seq + 1
+    }
+  }
 
   const primaryText = activeLyrics
     ? frame.activeLine?.text ??
@@ -101,13 +126,27 @@ export function FloatingMode() {
     let brightnessSmooth = 0
     let crestSmooth = 0
     let flowPhase = 0
+    let idlePhase = 0
+    let collapse = 0
+    let lastSeenTrackSeq = trackChangeSeqRef.current.seq
+    let lastWrapKey = ''
+    let lastRibbonOpacity = -1
     let lastNow = performance.now()
     let rafId = 0
     const barHeights = new Float32Array(HARMONIC_BAR_COUNT)
+    const lastBarVals = new Float32Array(HARMONIC_BAR_COUNT)
 
     const tick = (now: number): void => {
       const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000))
       lastNow = now
+
+      if (trackChangeSeqRef.current.seq !== lastSeenTrackSeq) {
+        lastSeenTrackSeq = trackChangeSeqRef.current.seq
+        collapse = 1
+      }
+      collapse *= Math.exp(-dt * 4.6)
+      if (collapse < 0.008) collapse = 0
+      const openFactor = 1 - collapse
 
       const { energy, brightness, transientStrength, bpm } = features
       // Asymmetric low-pass smoothing: fluid musical swell up, silky natural release down.
@@ -122,26 +161,32 @@ export function FloatingMode() {
 
       const tempoHz = bpm !== null && bpm >= 55 && bpm <= 210 ? bpm / 60 : 1.25
       flowPhase += dt * (tempoHz * 0.9 + energySmooth * 0.85 + brightnessSmooth * 0.45)
+      idlePhase += dt * 1.35
 
       const wrapEl = floatWrapRef.current
-      if (wrapEl) {
-        if (reducedMotion) {
-          wrapEl.style.transform = ''
-        } else {
-          // Calm, restrained floating drift driven by sustained song energy & gentle harmonic sway.
-          const breatheGain = MOOD_BREATHE_SCALE[moodRef.current]
-          const scale = 1 + energySlow * breatheGain + crestSmooth * (breatheGain * 0.45)
-          const driftY =
-            Math.sin(flowPhase * 1.35) * (0.9 + energySlow * 1.5 + brightnessSmooth * 0.7) -
-            energySlow * 1.2
+      if (wrapEl && !reducedMotion) {
+        const breatheGain = MOOD_BREATHE_SCALE[moodRef.current]
+        const scale = 1 + energySlow * breatheGain + crestSmooth * (breatheGain * 0.45)
+        const driftY =
+          Math.sin(flowPhase * 1.35) * (0.9 + energySlow * 1.5 + brightnessSmooth * 0.7) -
+          energySlow * 1.2
+        const nextWrapKey = `${driftY.toFixed(2)}:${scale.toFixed(4)}`
+        if (nextWrapKey !== lastWrapKey) {
+          lastWrapKey = nextWrapKey
           wrapEl.style.transform = `translate3d(0, ${driftY.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`
         }
       }
 
       const ribbonEl = eqRibbonRef.current
       if (ribbonEl) {
-        const presence = Math.min(0.92, energySmooth * 1.15 + crestSmooth * 0.35)
-        ribbonEl.style.opacity = presence > 0.035 ? presence.toFixed(3) : '0'
+        // Gentle idle breathing opacity during silence/pause, swelling smoothly with music.
+        const idleBreath = 0.24 + Math.sin(idlePhase) * 0.06
+        const activePresence = Math.min(0.92, energySmooth * 1.15 + crestSmooth * 0.35)
+        const presence = (energySmooth < 0.03 ? idleBreath : Math.max(idleBreath, activePresence)) * openFactor
+        if (Math.abs(presence - lastRibbonOpacity) > 0.004) {
+          lastRibbonOpacity = presence
+          ribbonEl.style.opacity = presence.toFixed(3)
+        }
       }
 
       const center = (HARMONIC_BAR_COUNT - 1) * 0.5
@@ -150,20 +195,27 @@ export function FloatingMode() {
         if (!el) continue
         const weight = HARMONIC_BAR_WEIGHTS[i] ?? 0.5
         const distNorm = Math.abs(i - center) / center
-        // Center bars track bass/sustained body; outer bars shimmer with vocal brightness & air.
-        const harmonic = 0.55 + 0.45 * Math.sin(flowPhase * (2.1 + distNorm * 1.4) + i * 0.72)
+        // True centre-out travelling wave: center bars lead and outer bars follow smoothly.
+        const travellingWave = 0.55 + 0.45 * Math.sin(flowPhase * 2.2 - distNorm * 2.1)
+        const idleWave = (0.14 + 0.08 * Math.sin(idlePhase * 1.6 - distNorm * 1.8)) * weight
         const spectralMix =
-          energySmooth * (1 - distNorm * 0.45) +
+          energySmooth * (1 - distNorm * 0.42) +
           brightnessSmooth * (0.35 + distNorm * 0.65) * 0.72 +
           crestSmooth * (0.48 - distNorm * 0.2)
-        const target = Math.min(1, Math.max(0.08, spectralMix * weight * harmonic * 1.05))
+        const activeTarget = Math.min(1, Math.max(0.1, spectralMix * weight * travellingWave * 1.05))
+        const target = Math.max(0.06, Math.max(idleWave, activeTarget) * openFactor)
         const cur = barHeights[i] ?? 0.08
         const next = cur + (target - cur) * (1 - Math.exp(-dt * (target > cur ? 9.5 : 4.2)))
         barHeights[i] = next
-        el.style.transform = `scaleY(${next.toFixed(3)})`
+        if (Math.abs(next - (lastBarVals[i] ?? 0)) > 0.003) {
+          lastBarVals[i] = next
+          el.style.transform = `scaleY(${next.toFixed(3)})`
+        }
       }
 
-      rafId = window.requestAnimationFrame(tick)
+      if (!reducedMotion) {
+        rafId = window.requestAnimationFrame(tick)
+      }
     }
 
     rafId = window.requestAnimationFrame(tick)
@@ -200,6 +252,7 @@ export function FloatingMode() {
           moodId={activeMoodId}
           variant="floating"
           visualEffect={activeEffect}
+          intensity={shared.typography.ambienceIntensity}
           opacity={shared.floating.opacity}
         />
       ) : null}
@@ -305,6 +358,99 @@ export function FloatingMode() {
               style={{ transform: 'scaleY(0.12)' }}
             />
           ))}
+        </div>
+      </div>
+
+      {/* Slim auto-hiding control strip (mood, effects, ambience, intensity) shown on hover only */}
+      <div
+        aria-label="Floating quick controls"
+        className={`app-no-drag absolute inset-x-0 bottom-0 z-20 flex items-center justify-between gap-3 bg-gradient-to-t from-black/60 via-black/30 to-transparent px-4 pb-2 pt-3 transition-opacity duration-200 ${
+          showControls ? 'opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+      >
+        <div className="flex items-center gap-2.5" role="group" aria-label="Quick mood selector">
+          <button
+            type="button"
+            onClick={() => void setManualMood(null)}
+            className={`font-mono-ui floating-lyric-shadow cursor-pointer border-b pb-0.5 text-[9px] tracking-[0.14em] transition-colors ${
+              shared.mood.manualOverride === null
+                ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                : 'border-transparent text-[var(--mood-ink)]/65 hover:text-[var(--mood-ink)]'
+            }`}
+          >
+            AUTO
+          </button>
+          {MOOD_LIST.map((mood) => {
+            const active = mood.id === activeMoodId && shared.mood.manualOverride !== null
+            return (
+              <button
+                key={mood.id}
+                type="button"
+                title={mood.label}
+                onClick={() => void setManualMood(mood.id)}
+                className={`font-mono-ui floating-lyric-shadow cursor-pointer border-b pb-0.5 text-[9px] tracking-[0.12em] transition-colors ${
+                  active
+                    ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                    : 'border-transparent text-[var(--mood-ink)]/60 hover:text-[var(--mood-ink)]'
+                }`}
+              >
+                {SHORT_MOOD_LABELS[mood.id]}
+              </button>
+            )
+          })}
+        </div>
+
+        <div className="flex items-center gap-2.5" role="group" aria-label="Quick effect selector">
+          {VISUAL_EFFECT_MODES.map((effect) => {
+            const active = activeEffect === effect
+            return (
+              <button
+                key={effect}
+                type="button"
+                onClick={() => void updateTypography({ visualEffect: effect })}
+                className={`font-mono-ui floating-lyric-shadow cursor-pointer border-b pb-0.5 text-[9px] tracking-[0.13em] transition-colors ${
+                  active
+                    ? effect === 'gamer'
+                      ? 'border-[#00f0ff] text-[#00f0ff]'
+                      : effect === 'cartoon'
+                        ? 'border-[#ffdd33] text-[#ffdd33]'
+                        : 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                    : 'border-transparent text-[var(--mood-ink)]/60 hover:text-[var(--mood-ink)]'
+                }`}
+              >
+                {effect.toUpperCase()}
+              </button>
+            )
+          })}
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() =>
+              void updateTypography({ ambienceEnabled: !shared.typography.ambienceEnabled })
+            }
+            title="Toggle mood ambience"
+            className={`font-mono-ui floating-lyric-shadow cursor-pointer border-b pb-0.5 text-[9px] tracking-[0.13em] transition-colors ${
+              shared.typography.ambienceEnabled
+                ? 'border-[var(--mood-accent)] text-[var(--mood-ink)]'
+                : 'border-transparent text-[var(--mood-ink)]/60 hover:text-[var(--mood-ink)]'
+            }`}
+          >
+            AMB
+          </button>
+          <input
+            type="range"
+            aria-label="Floating ambience intensity"
+            title={`Ambience intensity ${Math.round(shared.typography.ambienceIntensity * 100)}%`}
+            min={0.25}
+            max={1}
+            step={0.05}
+            value={shared.typography.ambienceIntensity}
+            onChange={(e) => void updateTypography({ ambienceIntensity: Number(e.target.value) })}
+            className="moodly-slider"
+            style={{ width: '48px' }}
+          />
         </div>
       </div>
     </div>

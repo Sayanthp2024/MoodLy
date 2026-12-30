@@ -18,6 +18,7 @@ export const DEFAULT_TYPOGRAPHY_OVERRIDES: TypographyOverrides = Object.freeze({
   useExperimentalFace: false,
   italic: false,
   ambienceEnabled: true,
+  ambienceIntensity: 0.78,
   visualEffect: 'cinema'
 })
 

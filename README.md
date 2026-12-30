@@ -5,16 +5,17 @@
 <h1 align="center">MOODLY</h1>
 
 <p align="center">
-  <strong>Mood-aware, typography-driven cinematic desktop lyrics for Windows.</strong>
+  <strong>Mood-aware, typography-driven cinematic desktop lyrics for Windows & Linux.</strong>
 </p>
 
 <p align="center">
   <a href="https://github.com/Sayanthp2024/MoodLy/releases/latest"><img alt="Download Windows x64" src="https://img.shields.io/badge/Download-.exe%20(Windows%20x64)-C94B5E?style=for-the-badge" /></a>
+  <a href="https://github.com/Sayanthp2024/MoodLy/releases/latest"><img alt="Download Linux x64" src="https://img.shields.io/badge/Download-.AppImage%20%7C%20.deb%20(Linux%20x64)-2F3E46?style=for-the-badge" /></a>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-C94B5E?style=flat-square" /></a>
-  <img alt="Platform: Windows x64" src="https://img.shields.io/badge/Platform-Windows%20x64-1F2937?style=flat-square" />
+  <img alt="Platform: Windows & Linux x64" src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20x64-1F2937?style=flat-square" />
   <img alt="Electron 45" src="https://img.shields.io/badge/Electron-45.8-47848F?style=flat-square" />
   <img alt="React 19" src="https://img.shields.io/badge/React-19.3-61DAFB?style=flat-square&logoColor=000" />
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-7.1-3178C6?style=flat-square" />
@@ -71,7 +72,7 @@ Elliptically feathered edges dissolve every particle, halo, and shockwave to zer
   - **Player Mode** — Frameless editorial desktop app with mutually exclusive bottom trays (`AUDIO`, `SPOTIFY`, `LYRICS`, `EFFECTS`, `TYPE`).
   - **Floating Mode** — Transparent, borderless, always-on-top desktop overlay with drag, opacity, scale, click-through lock, feathered ambience, and a smooth **9-bar symmetrical harmonic ribbon**.
   - **Wallpaper Mode** — Fullscreen **Three.js** GLSL shader stage with mood-reactive color fields and kinetic typography.
-- **Zero-setup Windows Media Session (SMTC)** — Detects **Spotify Free** and other Windows media players automatically via WinRT `GlobalSystemMediaTransportControls` (track metadata, album art thumbnails, play/pause/seek position) with **zero OAuth setup** and **zero scraping**.
+- **Zero-setup OS Media Session (Windows SMTC & Linux MPRIS)** — Detects **Spotify Free**, VLC, browsers, and desktop players automatically via WinRT `GlobalSystemMediaTransportControls` on Windows and **`playerctl` MPRIS D-Bus** on Linux (metadata, album art, play/pause/seek) with **zero OAuth setup** and **zero scraping**.
 - **Spotify Web API (OAuth PKCE)** — Optional official API integration using explicit IPv4 loopback (`http://127.0.0.1:43817/callback`) and Windows DPAPI encryption (`safeStorage`). Bring your own Spotify Developer App Client ID.
 - **Local music playback & analysis** — Streams `MP3`, `FLAC`, `WAV`, `M4A`, and `OGG` through a custom allowlisted `moodly-media://` protocol with HTTP Byte Range seeking, automatic sibling `.lrc` discovery, and post-analyzer `GainNode` volume control so Web Audio analysis keeps working even at low volume or behind Wallpaper Mode.
 - **Automatic runtime lyrics (LRCLIB)** — Fetches synced LRC (and plain-text fallback) from the public [LRCLIB](https://lrclib.net) REST API strictly inside the main process, with `LRCLIB (lrclib.net)` attribution, 30-day SQLite TTL caching, negative caching, stale-track race guards, and manual `.lrc`/text import. **Never scrapes Spotify's internal lyrics interface.**
@@ -103,16 +104,24 @@ MOODLY ships with **zero** default UI fonts (`Inter`, `Poppins`, `Roboto`) for l
 ## Getting Started
 
 ### Prerequisites
-- **Windows 10/11 (x64)** — required for SMTC (`Spotify Free` detection), Windows DPAPI token storage, and WASAPI loopback `REACTIVE` audio
+- **Windows 10/11 (x64)** or **Linux (x64)**
+  - **Windows:** supports SMTC, DPAPI `safeStorage`, and WASAPI loopback `REACTIVE` audio out of the box.
+  - **Linux:** install `playerctl` for automatic Spotify/VLC/browser MPRIS detection and `libsecret` / GNOME Keyring (or KWallet) if using Spotify OAuth PKCE. On **Wayland**, Floating Mode transparency/click-through varies by compositor (use `--ozone-platform=x11` if needed). Chromium `REACTIVE` system loopback is currently Windows-only; local audio files still provide full Web Audio reactivity on Linux.
 - **Node.js 22+** and **npm 10+**
 
-### Download Prebuilt Windows `.exe`
+### Download Prebuilt Installers (Windows & Linux)
 
 Download the latest release directly from [**GitHub Releases**](https://github.com/Sayanthp2024/MoodLy/releases/latest):
-- **`MOODLY-Setup-0.1.0-x64.exe`** — NSIS installer (desktop & Start Menu shortcuts, selectable install directory)
-- **`MOODLY-Portable-0.1.0-x64.exe`** — Single-file portable executable (no install required)
 
-> Builds are currently **unsigned** (no code-signing certificate configured), so Windows SmartScreen may prompt *More info → Run anyway* on first launch.
+**Windows (x64)**
+- **`MOODLY-Setup-0.2.0-x64.exe`** — NSIS installer (desktop & Start Menu shortcuts, selectable install directory)
+- **`MOODLY-Portable-0.2.0-x64.exe`** — Single-file portable executable (no install required)
+
+**Linux (x64)**
+- **`MOODLY-0.2.0-linux-x86_64.AppImage`** — Portable AppImage (`chmod +x` and run)
+- **`MOODLY-0.2.0-linux-amd64.deb`** — Debian/Ubuntu package (`sudo apt install ./MOODLY-0.2.0-linux-amd64.deb`; recommends `playerctl` for automatic MPRIS detection)
+
+> Windows builds are currently **unsigned** (no code-signing certificate configured), so SmartScreen may prompt *More info → Run anyway* on first launch. Linux artifacts are built in CI; live `playerctl`/Wayland testing on your target distro is recommended.
 
 ### Run from Source
 
@@ -135,18 +144,15 @@ npm run dev
 | `npm run dev` | Start MOODLY in development mode with HMR |
 | `npm run preview` | Preview the built production bundle |
 | `npm run typecheck` | Run TypeScript checks (`tsconfig.node.json` & `tsconfig.web.json`) |
-| `npm run test` | Run the Vitest unit test suite (46 tests across 10 files) |
+| `npm run test` | Run the Vitest unit test suite (49 tests across 11 files) |
 | `npm run verify` | Run `typecheck`, `test`, and `electron-vite build` |
 | `npm run dist:dir` | Build unpacked Windows app under `release/win-unpacked/` |
 | `npm run dist:win` | Build Windows NSIS Setup & Portable `.exe` under `release/` |
+| `npm run dist:linux` | Build Linux `AppImage` & `.deb` under `release/` (run on Linux or via CI) |
 
-### Packaged Windows Builds
+### Automated Releases (Windows + Linux)
 
-Running `npm run dist:win` produces:
-- `release/MOODLY-Setup-0.1.0-x64.exe` — NSIS installer (desktop & Start Menu shortcuts, selectable install path)
-- `release/MOODLY-Portable-0.1.0-x64.exe` — single-file portable executable (no install required)
-
-> Builds are currently **unsigned** (no code-signing certificate configured), so Windows SmartScreen may show a warning on other PCs (*More info → Run anyway*).
+Pushing a `v*` tag (or running the **Build & Release** workflow manually on GitHub Actions) builds both **Windows** (`.exe` Setup + Portable) and **Linux** (`.AppImage` + `.deb`) artifacts in parallel via [`.github/workflows/release.yml`](.github/workflows/release.yml), then publishes them together in a single GitHub Release.
 
 ---
 

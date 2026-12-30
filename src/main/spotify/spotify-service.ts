@@ -121,7 +121,8 @@ export class SpotifyService {
     }
     if (!this.vault.isEncryptionAvailable()) {
       this.phase = 'error'
-      this.lastError = 'Windows DPAPI safeStorage is unavailable; cannot safely store OAuth tokens.'
+      this.lastError =
+        'OS keyring (safeStorage) is unavailable; cannot safely store OAuth tokens. On Linux, install GNOME Keyring (libsecret) or KWallet.'
       return this.emitStatus()
     }
 

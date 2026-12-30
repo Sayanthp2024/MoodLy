@@ -18,6 +18,8 @@ export interface TypographyOverrides {
   readonly italic: boolean
   /** Enables mood-based atmospheric particle/lighting ambience layer across presentation modes. */
   readonly ambienceEnabled: boolean
+  /** Ambience intensity scalar (0.25 – 1.0) controlling layer opacity and richness. */
+  readonly ambienceIntensity: number
   /** Active visual treatment: default cinema, neon cyber gamer HUD, or cel-shaded cartoon pop-art. */
   readonly visualEffect: VisualEffectMode
 }

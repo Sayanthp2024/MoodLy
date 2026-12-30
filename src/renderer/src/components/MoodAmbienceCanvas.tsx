@@ -1,6 +1,19 @@
 import { useEffect, useRef, type CSSProperties } from 'react'
 import { MOOD_PROFILES, type MoodId, type VisualEffectMode } from '@shared/index'
 import { useMoodlyStore } from '../store/useMoodlyStore'
+import {
+  createGlassDroplets,
+  drawCartoonBackdrop,
+  drawDreamyBackdrop,
+  drawEnergeticBackdrop,
+  drawGamerBackdrop,
+  drawHappyBackdrop,
+  drawIntenseBackdrop,
+  drawMelancholicBackdrop,
+  drawRomanticBackdrop,
+  type ShootingStar
+} from './ambience/layers'
+import { buildSpriteBank, hexToRgb } from './ambience/sprites'
 
 export type MoodAmbienceVariant = 'player' | 'wallpaper' | 'floating'
 
@@ -8,19 +21,14 @@ interface MoodAmbienceCanvasProps {
   readonly moodId: MoodId
   readonly variant: MoodAmbienceVariant
   readonly visualEffect?: VisualEffectMode
+  readonly intensity?: number
   readonly opacity?: number
 }
 
 const GAMER_NEON_PALETTE = [
-  [0, 240, 255], // electric cyan
-  [255, 46, 147], // hot magenta
-  [124, 255, 107] // cyber lime
-] as const
-
-const CARTOON_POP_PALETTE = [
-  [255, 221, 51], // comic yellow
-  [45, 226, 255], // pop cyan
-  [255, 86, 152] // bubblegum pink
+  [0, 240, 255],
+  [255, 46, 147],
+  [124, 255, 107]
 ] as const
 
 interface Particle {
@@ -44,18 +52,6 @@ interface BeatRipple {
   speed: number
 }
 
-function hexToRgb(hex: string): readonly [number, number, number] {
-  const clean = hex.replace('#', '')
-  const r = Number.parseInt(clean.slice(0, 2), 16)
-  const g = Number.parseInt(clean.slice(2, 4), 16)
-  const b = Number.parseInt(clean.slice(4, 6), 16)
-  return [
-    Number.isFinite(r) ? r : 255,
-    Number.isFinite(g) ? g : 255,
-    Number.isFinite(b) ? b : 255
-  ]
-}
-
 function createParticlesForMood(
   moodId: MoodId,
   width: number,
@@ -68,10 +64,9 @@ function createParticlesForMood(
 
   if (visualEffect === 'gamer') {
     const count = Math.round(58 * densityScale)
-    const particles: Particle[] = []
-    for (let i = 0; i < count; i++) {
+    return Array.from({ length: count }, (_, i) => {
       const depth = 0.35 + Math.random() * 0.65
-      particles.push({
+      return {
         x: Math.random() * width,
         y: Math.random() * height,
         vx: (Math.random() - 0.5) * (isFloating ? 26 : 36),
@@ -82,30 +77,27 @@ function createParticlesForMood(
         phase: Math.random() * Math.PI * 2,
         depth,
         variantIdx: i % 3
-      })
-    }
-    return particles
+      }
+    })
   }
 
   if (visualEffect === 'cartoon') {
-    const count = Math.round(30 * densityScale)
-    const particles: Particle[] = []
-    for (let i = 0; i < count; i++) {
+    const count = Math.round(32 * densityScale)
+    return Array.from({ length: count }, (_, i) => {
       const depth = 0.35 + Math.random() * 0.65
-      particles.push({
+      return {
         x: Math.random() * width,
         y: Math.random() * height,
         vx: (Math.random() - 0.5) * (isFloating ? 16 : 24),
         vy: -(isFloating ? 12 + depth * 24 : 18 + depth * 36),
-        size: isFloating ? 6 + depth * 9 : 8 + depth * 16,
+        size: isFloating ? 12 + depth * 16 : 18 + depth * 28,
         length: 0,
-        alpha: 0.68 + depth * 0.26,
+        alpha: 0.72 + depth * 0.24,
         phase: Math.random() * Math.PI * 2,
         depth,
-        variantIdx: i % 3
-      })
-    }
-    return particles
+        variantIdx: i % 4
+      }
+    })
   }
 
   const count = (() => {
@@ -113,15 +105,15 @@ function createParticlesForMood(
       case 'melancholic':
         return Math.round(95 * densityScale)
       case 'romantic':
-        return Math.round(38 * densityScale)
+        return Math.round(42 * densityScale)
       case 'energetic':
-        return Math.round(52 * densityScale)
+        return Math.round(58 * densityScale)
       case 'happy':
-        return Math.round(44 * densityScale)
+        return Math.round(48 * densityScale)
       case 'dreamy':
-        return Math.round(34 * densityScale)
+        return Math.round(38 * densityScale)
       case 'intense':
-        return Math.round(68 * densityScale)
+        return Math.round(74 * densityScale)
     }
   })()
 
@@ -143,114 +135,65 @@ function createParticlesForMood(
 
     switch (moodId) {
       case 'romantic':
-        // Warm floating candlelit bokeh embers drifting slowly upward.
         particles.push({
           ...base,
           vx: (Math.random() - 0.5) * (isFloating ? 8 : 10),
           vy: -(isFloating ? 6 + depth * 13 : 8 + depth * 18),
-          size: isFloating ? 2.5 + depth * 9 : 3 + depth * 14,
-          alpha: isFloating ? 0.1 + depth * 0.24 : 0.08 + depth * 0.22
+          size: isFloating ? 7 + depth * 18 : 10 + depth * 28,
+          alpha: isFloating ? 0.14 + depth * 0.26 : 0.12 + depth * 0.24
         })
         break
-
       case 'melancholic':
-        // Delicate nocturnal rain streaks angled across glass.
         particles.push({
           ...base,
           vx: isFloating ? -20 - depth * 22 : -28 - depth * 32,
           vy: isFloating ? 190 + depth * 220 : 260 + depth * 340,
           size: 0.7 + depth * 0.9,
           length: isFloating ? 10 + depth * 22 : 18 + depth * 42,
-          alpha: isFloating ? 0.09 + depth * 0.2 : 0.06 + depth * 0.18
+          alpha: isFloating ? 0.1 + depth * 0.2 : 0.07 + depth * 0.18
         })
         break
-
       case 'energetic':
-        // Brisk kinetic light needles and sparks racing diagonally.
         particles.push({
           ...base,
-          vx: isFloating ? 110 + depth * 210 : 140 + depth * 280,
+          vx: (isFloating ? 110 + depth * 210 : 140 + depth * 280) * (i % 5 === 0 ? 1.45 : 1),
           vy: -(isFloating ? 40 + depth * 80 : 55 + depth * 110),
-          size: 1 + depth * (isFloating ? 1.3 : 1.6),
-          length: isFloating ? 14 + depth * 32 : 20 + depth * 56,
-          alpha: isFloating ? 0.1 + depth * 0.28 : 0.08 + depth * 0.28
+          size: i % 5 === 0 ? 2.4 + depth * 1.8 : 1 + depth * (isFloating ? 1.3 : 1.6),
+          length: (isFloating ? 14 + depth * 32 : 20 + depth * 56) * (i % 5 === 0 ? 1.4 : 1),
+          alpha: isFloating ? 0.12 + depth * 0.28 : 0.1 + depth * 0.3
         })
         break
-
       case 'happy':
-        // Sunlit golden dust motes floating lazily in warm breeze.
         particles.push({
           ...base,
           vx: (isFloating ? 6 : 8) + Math.random() * (isFloating ? 10 : 14),
           vy: -((isFloating ? 4 : 5) + Math.random() * (isFloating ? 10 : 14)),
-          size: isFloating ? 1.8 + depth * 6.5 : 2 + depth * 10,
-          alpha: isFloating ? 0.12 + depth * 0.26 : 0.1 + depth * 0.25
+          size: i % 4 === 0 ? (isFloating ? 14 + depth * 20 : 24 + depth * 34) : isFloating ? 6 + depth * 12 : 9 + depth * 18,
+          alpha: i % 4 === 0 ? 0.26 + depth * 0.22 : isFloating ? 0.18 + depth * 0.28 : 0.14 + depth * 0.28
         })
         break
-
       case 'dreamy':
-        // Soft lunar mist orbs and tiny distant twinkling starlight.
         particles.push({
           ...base,
           vx: (Math.random() - 0.5) * (isFloating ? 9 : 12),
           vy: -((isFloating ? 3 : 4) + Math.random() * (isFloating ? 6 : 9)),
-          size:
-            i < count * 0.35
-              ? isFloating
-                ? 18 + depth * 28
-                : 26 + depth * 58
-              : 1.1 + depth * (isFloating ? 1.9 : 2.4),
-          alpha:
-            i < count * 0.35
-              ? isFloating
-                ? 0.045 + depth * 0.06
-                : 0.025 + depth * 0.045
-              : isFloating
-                ? 0.18 + depth * 0.36
-                : 0.14 + depth * 0.34
+          size: i < count * 0.35 ? (isFloating ? 38 + depth * 54 : 58 + depth * 110) : 1.2 + depth * (isFloating ? 2.0 : 2.6),
+          alpha: i < count * 0.35 ? (isFloating ? 0.08 + depth * 0.1 : 0.06 + depth * 0.09) : isFloating ? 0.2 + depth * 0.38 : 0.16 + depth * 0.36
         })
         break
-
       case 'intense':
-        // Rising crimson embers whipped upward with heat turbulence.
         particles.push({
           ...base,
           vx: (Math.random() - 0.35) * (isFloating ? 30 : 42),
-          vy: -(isFloating ? 52 + depth * 105 : 65 + depth * 145),
-          size: 1.0 + depth * (isFloating ? 2.1 : 2.8),
+          vy: -(i % 6 === 0 ? 28 + depth * 45 : isFloating ? 52 + depth * 105 : 65 + depth * 145),
+          size: i % 6 === 0 ? 3 + depth * 4 : 1.0 + depth * (isFloating ? 2.1 : 2.8),
           length: isFloating ? 5 + depth * 12 : 7 + depth * 18,
-          alpha: isFloating ? 0.16 + depth * 0.4 : 0.14 + depth * 0.38
+          alpha: i % 6 === 0 ? 0.22 + depth * 0.24 : isFloating ? 0.16 + depth * 0.42 : 0.14 + depth * 0.4
         })
         break
     }
   }
   return particles
-}
-
-function drawFourPointStar(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  outerR: number,
-  rotation: number
-): void {
-  const innerR = outerR * 0.36
-  ctx.save()
-  ctx.translate(x, y)
-  ctx.rotate(rotation)
-  ctx.beginPath()
-  for (let p = 0; p < 8; p++) {
-    const angle = (p * Math.PI) / 4
-    const r = p % 2 === 0 ? outerR : innerR
-    const px = Math.cos(angle) * r
-    const py = Math.sin(angle) * r
-    if (p === 0) ctx.moveTo(px, py)
-    else ctx.lineTo(px, py)
-  }
-  ctx.closePath()
-  ctx.fill()
-  ctx.stroke()
-  ctx.restore()
 }
 
 function drawComicStarburstPath(
@@ -281,14 +224,16 @@ const FLOATING_EDGE_MASK: CSSProperties = {
 }
 
 /**
- * Six bespoke cinema-grade atmospheric effects layer — plus dedicated Gamer (neon synth grid,
- * RGB shards, diamond HUD shockwaves) and Cartoon (speed lines, cel-shaded stars, starburst pops)
- * modes — rendered cleanly across Player, Wallpaper, and Floating presentation modes.
+ * Multi-layer cinema-grade atmospheric engine across Player, Wallpaper, and Floating modes.
+ * Uses cached offscreen sprite stamps to avoid per-particle gradient allocations every frame,
+ * dual-stage low-pass musical envelopes (energy, brightness, softened crest), and clean idle/
+ * reduced-motion handling.
  */
 export function MoodAmbienceCanvas({
   moodId,
   variant,
   visualEffect = 'cinema',
+  intensity = 0.78,
   opacity = 1
 }: MoodAmbienceCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -296,6 +241,8 @@ export function MoodAmbienceCanvas({
   moodRef.current = moodId
   const effectRef = useRef<VisualEffectMode>(visualEffect)
   effectRef.current = visualEffect
+  const intensityRef = useRef<number>(intensity)
+  intensityRef.current = intensity
   const opacityRef = useRef<number>(opacity)
   opacityRef.current = opacity
 
@@ -308,13 +255,9 @@ export function MoodAmbienceCanvas({
 
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas) {
-      return
-    }
+    if (!canvas) return
     const ctx = canvas.getContext('2d')
-    if (!ctx) {
-      return
-    }
+    if (!ctx) return
 
     const reducedMotion =
       typeof window !== 'undefined' &&
@@ -335,7 +278,10 @@ export function MoodAmbienceCanvas({
 
     let activeMood = moodRef.current
     let activeEffect = effectRef.current
+    let sprites = buildSpriteBank(activeMood)
     let particles = createParticlesForMood(activeMood, width, height, variant, activeEffect)
+    let droplets = createGlassDroplets(width, height, variant === 'wallpaper' ? 16 : 11)
+    let shootingStar: ShootingStar | null = null
     let fade = 0
     const ripples: BeatRipple[] = []
     let prevTransient = 0
@@ -344,14 +290,6 @@ export function MoodAmbienceCanvas({
     let energySmooth = 0
     let brightnessSmooth = 0
     let crestSmooth = 0
-
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0]
-      if (!entry) return
-      resize(entry.contentRect.width, entry.contentRect.height)
-      particles = createParticlesForMood(activeMood, width, height, variant, activeEffect)
-    })
-    observer.observe(canvas)
 
     let rafId = 0
     let lastNow = performance.now()
@@ -365,12 +303,16 @@ export function MoodAmbienceCanvas({
       if (moodRef.current !== activeMood || effectRef.current !== activeEffect) {
         activeMood = moodRef.current
         activeEffect = effectRef.current
+        sprites = buildSpriteBank(activeMood)
         particles = createParticlesForMood(activeMood, width, height, variant, activeEffect)
+        droplets = createGlassDroplets(width, height, variant === 'wallpaper' ? 16 : 11)
+        shootingStar = null
         ripples.length = 0
         fade = 0
       }
 
-      fade = Math.min(1, fade + dt * 1.4)
+      fade = reducedMotion ? 1 : Math.min(1, fade + dt * 1.4)
+      const activeIntensity = Math.max(0.25, Math.min(1, intensityRef.current))
       const [ar, ag, ab] = hexToRgb(MOOD_PROFILES[activeMood].palette.accent)
       const [ir, ig, ib] = hexToRgb(MOOD_PROFILES[activeMood].palette.ink)
       const {
@@ -381,18 +323,13 @@ export function MoodAmbienceCanvas({
       } = featuresRef.current
       const isFloating = variant === 'floating'
 
-      // Smooth musical envelopes (sustained energy, tonal brightness, softened crest)
-      // so visuals respond fluidly to the whole song instead of strobing on every peak.
       energySmooth +=
         (rawEnergy - energySmooth) * (1 - Math.exp(-dt * (rawEnergy > energySmooth ? 3.8 : 1.6)))
       brightnessSmooth += (rawBrightness - brightnessSmooth) * (1 - Math.exp(-dt * 2.8))
       const crestTarget = Math.min(1, rawTransient * 0.8)
       crestSmooth +=
         (crestTarget - crestSmooth) * (1 - Math.exp(-dt * (crestTarget > crestSmooth ? 6.5 : 2.5)))
-      const energy = energySmooth
-      const transientStrength = crestSmooth
 
-      // Restrained musical-crest ripple trigger (>= 420ms cooldown) so waves breathe with phrases.
       const adaptiveThreshold = Math.max(0.38, energySmooth * 0.52)
       const isTransientPeak =
         rawTransient > adaptiveThreshold &&
@@ -405,50 +342,43 @@ export function MoodAmbienceCanvas({
         energySmooth > 0.1 &&
         now - lastBeatMs >= (60000 / bpm) * 1.6
 
-      if (isTransientPeak || isBpmFallback) {
+      if (!reducedMotion && (isTransientPeak || isBpmFallback)) {
         lastBeatMs = now
         const strength = isTransientPeak
           ? Math.min(0.82, Math.max(0.36, rawTransient * 0.85))
           : Math.min(0.55, Math.max(0.28, energySmooth * 0.7))
         beatImpulse = Math.max(beatImpulse, strength)
-
-        if (!reducedMotion) {
-          const maxRx = isFloating ? width * 0.44 : Math.min(width, height) * 0.56
-          const maxRy = isFloating ? height * 0.42 : maxRx
-          const speed =
-            activeMood === 'intense' || activeMood === 'energetic'
-              ? 1.25
-              : activeMood === 'happy'
-                ? 1.05
-                : activeMood === 'melancholic'
-                  ? 0.82
-                  : 0.74
-          ripples.push({ progress: 0, strength, maxRx, maxRy, speed })
-          if (ripples.length > 3) {
-            ripples.shift()
-          }
-        }
+        const maxRx = isFloating ? width * 0.44 : Math.min(width, height) * 0.56
+        const maxRy = isFloating ? height * 0.42 : maxRx
+        const speed =
+          activeMood === 'intense' || activeMood === 'energetic'
+            ? 1.25
+            : activeMood === 'happy'
+              ? 1.05
+              : activeMood === 'melancholic'
+                ? 0.82
+                : 0.74
+        ripples.push({ progress: 0, strength, maxRx, maxRy, speed })
+        if (ripples.length > 3) ripples.shift()
       }
       prevTransient = rawTransient
       beatImpulse *= Math.exp(-dt * 3.4)
-      if (beatImpulse < 0.005) {
-        beatImpulse = 0
-      }
+      if (beatImpulse < 0.005) beatImpulse = 0
 
       const motionBoost = 1 + energySmooth * 0.65 + brightnessSmooth * 0.35 + beatImpulse * 0.35
-      const opacityBoost = 1 + energySmooth * 0.32 + brightnessSmooth * 0.2 + beatImpulse * 0.24
+      const opacityBoost =
+        (1 + energySmooth * 0.32 + brightnessSmooth * 0.2 + beatImpulse * 0.24) * activeIntensity
 
       ctx.clearRect(0, 0, width, height)
       ctx.save()
       ctx.globalAlpha = fade * Math.max(0, Math.min(1, opacityRef.current))
 
-      // Feathered ambient mood aura inside the transparent floating overlay so lyrics
-      // feel immersed without creating a visible rectangular box or card.
+      // Feathered ambient mood aura inside transparent Floating Mode
       if (isFloating) {
         const pulse =
-          activeMood === 'intense'
-            ? 0.14 + energy * 0.09 + beatImpulse * 0.22
-            : 0.12 + energy * 0.08 + beatImpulse * 0.15
+          (activeMood === 'intense'
+            ? 0.14 + energySmooth * 0.09 + beatImpulse * 0.2
+            : 0.12 + energySmooth * 0.08 + beatImpulse * 0.14) * activeIntensity
         ctx.save()
         ctx.translate(width * 0.5, height * 0.52)
         ctx.scale(1, Math.max(0.28, (height * 0.48) / Math.max(1, width * 0.48)))
@@ -477,85 +407,55 @@ export function MoodAmbienceCanvas({
         ctx.restore()
       }
 
-      // Dedicated Gamer perspective neon cyber grid floor & horizon glow
-      if (activeEffect === 'gamer' && !isFloating) {
-        const horizonY = height * 0.62
-        const gridAlpha = 0.22 + energy * 0.18 + beatImpulse * 0.22
-        ctx.save()
-        const horizonGlow = ctx.createLinearGradient(0, horizonY - 90, 0, horizonY + 30)
-        horizonGlow.addColorStop(0, 'rgba(255, 46, 147, 0)')
-        horizonGlow.addColorStop(0.65, `rgba(255, 46, 147, ${0.14 + beatImpulse * 0.12})`)
-        horizonGlow.addColorStop(1, `rgba(0, 240, 255, ${0.18 + energy * 0.12})`)
-        ctx.fillStyle = horizonGlow
-        ctx.fillRect(0, horizonY - 90, width, 120)
-
-        // Glowing horizon line
-        ctx.strokeStyle = `rgba(0, 240, 255, ${Math.min(0.75, gridAlpha * 1.8)})`
-        ctx.lineWidth = 1.5
-        ctx.beginPath()
-        ctx.moveTo(0, horizonY)
-        ctx.lineTo(width, horizonY)
-        ctx.stroke()
-
-        // Perspective receding vertical lines
-        ctx.strokeStyle = `rgba(0, 240, 255, ${gridAlpha * 0.75})`
-        ctx.lineWidth = 1
-        const centerX = width * 0.5
-        for (let col = -8; col <= 8; col++) {
-          const topX = centerX + col * (width * 0.032)
-          const botX = centerX + col * (width * 0.14)
-          ctx.beginPath()
-          ctx.moveTo(topX, horizonY)
-          ctx.lineTo(botX, height)
-          ctx.stroke()
-        }
-
-        // Scrolling horizontal perspective grid lines
-        const rows = 9
-        const speed = reducedMotion ? 0 : elapsed * (0.65 + energy * 0.8 + beatImpulse * 0.4)
-        ctx.strokeStyle = `rgba(255, 46, 147, ${gridAlpha * 0.85})`
-        for (let row = 0; row < rows; row++) {
-          const t = (row + (speed % 1)) / rows
-          const persp = t * t
-          const y = horizonY + persp * (height - horizonY)
-          ctx.beginPath()
-          ctx.moveTo(0, y)
-          ctx.lineTo(width, y)
-          ctx.stroke()
-        }
-        ctx.restore()
+      // Layer 1: Bespoke multi-layer backdrop atmosphere per mood / effect
+      const layerCtx = {
+        ctx,
+        width,
+        height,
+        elapsed,
+        energy: energySmooth,
+        brightness: brightnessSmooth,
+        crest: crestSmooth,
+        beatImpulse,
+        intensity: activeIntensity,
+        isFloating,
+        reducedMotion,
+        ar,
+        ag,
+        ab,
+        ir,
+        ig,
+        ib
       }
 
-      // Dedicated Cartoon anime/manga radial speed lines around perimeter
-      if (activeEffect === 'cartoon') {
-        const lineCount = isFloating ? 16 : 26
-        const centerX = width * 0.5
-        const centerY = height * 0.5
-        const maxDist = Math.hypot(width, height) * 0.56
-        const innerR = (isFloating ? 0.34 : 0.38) * maxDist
-        const speedAlpha = (isFloating ? 0.14 : 0.16) + energy * 0.14 + beatImpulse * 0.24
-        ctx.save()
-        for (let i = 0; i < lineCount; i++) {
-          const wobble = Math.sin(elapsed * 5.2 + i * 2.1) * 0.04
-          const angle = (i / lineCount) * Math.PI * 2 + wobble
-          const r0 = innerR + ((i * 37) % 19) * (isFloating ? 1.5 : 3.2) - beatImpulse * 22
-          const r1 = maxDist
-          ctx.strokeStyle =
-            i % 3 === 0
-              ? `rgba(255, 221, 51, ${Math.min(0.6, speedAlpha)})`
-              : i % 3 === 1
-                ? `rgba(${ar}, ${ag}, ${ab}, ${Math.min(0.55, speedAlpha * 0.85)})`
-                : `rgba(11, 11, 18, ${Math.min(0.55, speedAlpha * 0.9)})`
-          ctx.lineWidth = (i % 4 === 0 ? 3.2 : 1.7) * (1 + beatImpulse * 0.5)
-          ctx.beginPath()
-          ctx.moveTo(centerX + Math.cos(angle) * r0, centerY + Math.sin(angle) * r0)
-          ctx.lineTo(centerX + Math.cos(angle) * r1, centerY + Math.sin(angle) * r1)
-          ctx.stroke()
+      if (activeEffect === 'gamer') {
+        drawGamerBackdrop(layerCtx)
+      } else if (activeEffect === 'cartoon') {
+        drawCartoonBackdrop(layerCtx)
+      } else {
+        switch (activeMood) {
+          case 'romantic':
+            drawRomanticBackdrop(layerCtx)
+            break
+          case 'melancholic':
+            drawMelancholicBackdrop(layerCtx, droplets, dt)
+            break
+          case 'energetic':
+            drawEnergeticBackdrop(layerCtx)
+            break
+          case 'happy':
+            drawHappyBackdrop(layerCtx)
+            break
+          case 'dreamy':
+            shootingStar = drawDreamyBackdrop(layerCtx, shootingStar, dt)
+            break
+          case 'intense':
+            drawIntenseBackdrop(layerCtx)
+            break
         }
-        ctx.restore()
       }
 
-      // Mood-styled / Effect-styled beat shockwaves expanding from behind the lyric.
+      // Layer 2: Phrase-crest shockwave ripples
       if (!reducedMotion && ripples.length > 0) {
         for (let r = ripples.length - 1; r >= 0; r--) {
           const ring = ripples[r]
@@ -569,31 +469,28 @@ export function MoodAmbienceCanvas({
           const fadeOut = Math.pow(1 - ring.progress, 1.55)
           const rx = Math.max(12, ring.maxRx * (0.28 + eased * 0.72))
           const ry = Math.max(8, ring.maxRy * (0.3 + eased * 0.7))
-          const ringAlpha = ring.strength * fadeOut * (isFloating ? 0.36 : 0.24)
+          const ringAlpha = ring.strength * fadeOut * (isFloating ? 0.36 : 0.24) * activeIntensity
 
           ctx.save()
           ctx.translate(width * 0.5, height * 0.52)
 
           if (activeEffect === 'gamer') {
-            // Sharp diamond neon HUD shockwave frames (cyan + magenta)
-            const drawDiamond = (scaleX: number, scaleY: number): void => {
+            const drawDiamond = (sx: number, sy: number): void => {
               ctx.beginPath()
-              ctx.moveTo(0, -scaleY)
-              ctx.lineTo(scaleX, 0)
-              ctx.lineTo(0, scaleY)
-              ctx.lineTo(-scaleX, 0)
+              ctx.moveTo(0, -sy)
+              ctx.lineTo(sx, 0)
+              ctx.lineTo(0, sy)
+              ctx.lineTo(-sx, 0)
               ctx.closePath()
               ctx.stroke()
             }
             ctx.strokeStyle = `rgba(0, 240, 255, ${ringAlpha * 1.45})`
             ctx.lineWidth = 2.2
             drawDiamond(rx * 1.05, ry * 1.05)
-
             ctx.strokeStyle = `rgba(255, 46, 147, ${ringAlpha * 1.25})`
             ctx.lineWidth = 1.6
             drawDiamond(rx * 0.9, ry * 0.9)
           } else if (activeEffect === 'cartoon') {
-            // Bold comic ink-outlined starburst beat pop!
             drawComicStarburstPath(ctx, rx * 0.95, ry * 0.95, 12, 0.74)
             ctx.strokeStyle = `rgba(11, 11, 18, ${Math.min(0.85, ringAlpha * 2.1)})`
             ctx.lineWidth = 5.5
@@ -612,20 +509,18 @@ export function MoodAmbienceCanvas({
                     : activeMood === 'dreamy'
                       ? 4.6
                       : 2.2
-
             ctx.scale(1, ry / rx)
-            const strokeColor =
+            const sc =
               activeMood === 'melancholic' || activeMood === 'dreamy'
                 ? [ir, ig, ib]
                 : [ar, ag, ab]
-            // Soft outer bloom stroke for diffused cinema glow rather than a thin wire ring.
-            ctx.strokeStyle = `rgba(${strokeColor[0]}, ${strokeColor[1]}, ${strokeColor[2]}, ${ringAlpha * 0.32})`
+            ctx.strokeStyle = `rgba(${sc[0]}, ${sc[1]}, ${sc[2]}, ${ringAlpha * 0.32})`
             ctx.lineWidth = lineWidth * 3.4
             ctx.beginPath()
             ctx.arc(0, 0, rx, 0, Math.PI * 2)
             ctx.stroke()
 
-            ctx.strokeStyle = `rgba(${strokeColor[0]}, ${strokeColor[1]}, ${strokeColor[2]}, ${ringAlpha})`
+            ctx.strokeStyle = `rgba(${sc[0]}, ${sc[1]}, ${sc[2]}, ${ringAlpha})`
             ctx.lineWidth = lineWidth
             ctx.beginPath()
             ctx.arc(0, 0, rx, 0, Math.PI * 2)
@@ -643,50 +538,10 @@ export function MoodAmbienceCanvas({
         }
       }
 
-      // Subtle mood-specific volumetric light washes (cinema mode only)
-      if (activeEffect === 'cinema' && activeMood === 'happy') {
-        ctx.save()
-        const shaftCount = 3
-        for (let s = 0; s < shaftCount; s++) {
-          const sx = width * (0.2 + s * 0.3) + Math.sin(elapsed * 0.25 + s) * 28
-          const beamHalfW = width * (isFloating ? 0.11 : 0.14)
-          const tilt = width * 0.12
-          ctx.save()
-          ctx.translate(sx + tilt * 0.5, height * 0.5)
-          ctx.rotate(-0.18)
-          const grad = ctx.createLinearGradient(-beamHalfW, 0, beamHalfW, 0)
-          grad.addColorStop(0, 'rgba(0, 0, 0, 0)')
-          grad.addColorStop(
-            0.5,
-            `rgba(${ar}, ${ag}, ${ab}, ${(isFloating ? 0.075 : 0.065) * opacityBoost})`
-          )
-          grad.addColorStop(1, 'rgba(0, 0, 0, 0)')
-          ctx.fillStyle = grad
-          ctx.fillRect(-beamHalfW, -height * 0.85, beamHalfW * 2, height * 1.7)
-          ctx.restore()
-        }
-        ctx.restore()
-      } else if (
-        activeEffect === 'cinema' &&
-        activeMood === 'intense' &&
-        transientStrength > 0.18 &&
-        !isFloating
-      ) {
-        const pulseGrad = ctx.createRadialGradient(
-          width * 0.5,
-          height * 0.5,
-          height * 0.15,
-          width * 0.5,
-          height * 0.5,
-          Math.max(width, height) * 0.7
-        )
-        pulseGrad.addColorStop(0, 'rgba(0,0,0,0)')
-        pulseGrad.addColorStop(1, `rgba(${ar}, ${ag}, ${ab}, ${Math.min(0.22, transientStrength * 0.28)})`)
-        ctx.fillStyle = pulseGrad
-        ctx.fillRect(0, 0, width, height)
-      }
-
+      // Layer 3: Pre-rendered sprite particles & delicate constellation links
       const wrapPad = isFloating ? 24 : 80
+      const dreamyStars: Particle[] = []
+
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i]
         if (!p) continue
@@ -695,15 +550,17 @@ export function MoodAmbienceCanvas({
           p.phase += dt * (activeMood === 'intense' ? 2.8 : 1.0)
           const swayScale = isFloating ? 0.6 : 1
           const sway =
-            activeMood === 'romantic' || activeMood === 'happy' || activeMood === 'dreamy'
+            activeEffect === 'cinema' &&
+            (activeMood === 'romantic' || activeMood === 'happy' || activeMood === 'dreamy')
               ? Math.sin(p.phase) * 14 * swayScale
-              : activeMood === 'intense'
+              : activeEffect === 'cinema' && activeMood === 'intense'
                 ? Math.sin(p.phase * 1.9) * 28 * swayScale
-                : 0
+                : activeEffect === 'cartoon'
+                  ? Math.sin(p.phase * 1.6) * 12 * swayScale
+                  : 0
           p.x += (p.vx + sway) * dt * motionBoost
           p.y += p.vy * dt * motionBoost
 
-          // Wrap seamlessly across edges
           if (p.y < -wrapPad) {
             p.y = height + wrapPad * 0.5
             p.x = Math.random() * width
@@ -715,25 +572,23 @@ export function MoodAmbienceCanvas({
           if (p.x > width + wrapPad) p.x = -wrapPad * 0.5
         }
 
-        const alpha = Math.min(0.92, p.alpha * opacityBoost)
+        const alpha = Math.min(0.95, p.alpha * opacityBoost)
 
         if (activeEffect === 'gamer') {
           const rgb = GAMER_NEON_PALETTE[p.variantIdx % 3] ?? GAMER_NEON_PALETTE[0]
           if (i % 3 === 0) {
-            // Sharp vertical cyber data streak
             ctx.strokeStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${Math.min(0.75, alpha * 0.85)})`
             ctx.lineWidth = 1.6
             ctx.beginPath()
             ctx.moveTo(p.x, p.y)
-            ctx.lineTo(p.x, p.y + p.length * (0.8 + energy * 0.6))
+            ctx.lineTo(p.x, p.y + p.length * (0.8 + energySmooth * 0.6))
             ctx.stroke()
           } else {
-            // Glowing pixel / diamond shard
             ctx.save()
             ctx.translate(p.x, p.y)
             ctx.rotate(Math.PI / 4)
             const s = p.size * (0.9 + beatImpulse * 0.35)
-            ctx.fillStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${Math.min(0.85, alpha)})`
+            ctx.fillStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${Math.min(0.88, alpha)})`
             ctx.fillRect(-s * 0.5, -s * 0.5, s, s)
             ctx.restore()
           }
@@ -741,46 +596,57 @@ export function MoodAmbienceCanvas({
         }
 
         if (activeEffect === 'cartoon') {
-          const rgb = CARTOON_POP_PALETTE[p.variantIdx % 3] ?? CARTOON_POP_PALETTE[0]
-          const bounce = 0.88 + Math.sin(p.phase * 2.1) * 0.14 + beatImpulse * 0.28
-          ctx.fillStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${Math.min(0.95, alpha)})`
-          ctx.strokeStyle = '#0B0B12'
-          ctx.lineWidth = isFloating ? 1.8 : 2.2
-          if (p.variantIdx === 2) {
-            // Bold cel-shaded pop ring/bubble
-            const r = p.size * 0.55 * bounce
+          const squash = 1 + Math.sin(p.phase * 2.2) * (0.08 + energySmooth * 0.14)
+          const invSquash = 1 / squash
+          const spriteSize = p.size * (0.92 + beatImpulse * 0.2)
+          ctx.save()
+          ctx.globalAlpha = Math.min(0.96, alpha) * fade * opacityRef.current
+          ctx.translate(p.x, p.y)
+          if (p.variantIdx === 3) {
+            // Playful tiny comic lightning zig-zag accent
+            const z = spriteSize * 0.28
+            ctx.rotate(Math.sin(p.phase) * 0.22)
+            ctx.scale(squash, invSquash)
+            ctx.fillStyle = '#FFDD33'
+            ctx.strokeStyle = '#0B0B12'
+            ctx.lineWidth = 2
             ctx.beginPath()
-            ctx.arc(p.x, p.y, r, 0, Math.PI * 2)
+            ctx.moveTo(-z * 0.3, -z)
+            ctx.lineTo(z * 0.6, -z)
+            ctx.lineTo(0, -z * 0.1)
+            ctx.lineTo(z * 0.7, -z * 0.1)
+            ctx.lineTo(-z * 0.5, z)
+            ctx.lineTo(-z * 0.1, z * 0.15)
+            ctx.lineTo(-z * 0.7, z * 0.15)
+            ctx.closePath()
             ctx.fill()
             ctx.stroke()
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.85)'
-            ctx.beginPath()
-            ctx.arc(p.x - r * 0.32, p.y - r * 0.32, r * 0.22, 0, Math.PI * 2)
-            ctx.fill()
+          } else if (p.variantIdx === 2) {
+            const stamp = sprites.comicBubbles[i % sprites.comicBubbles.length]
+            ctx.scale(squash, invSquash)
+            if (stamp) ctx.drawImage(stamp, -spriteSize * 0.5, -spriteSize * 0.5, spriteSize, spriteSize)
           } else {
-            // Bold outlined 4-point comic sparkle star
-            drawFourPointStar(ctx, p.x, p.y, p.size * bounce, p.phase * 0.45)
+            const stamp = sprites.comicStars[i % sprites.comicStars.length]
+            ctx.rotate(p.phase * 0.4)
+            ctx.scale(squash, squash)
+            if (stamp) ctx.drawImage(stamp, -spriteSize * 0.5, -spriteSize * 0.5, spriteSize, spriteSize)
           }
+          ctx.restore()
           continue
         }
 
         switch (activeMood) {
           case 'romantic': {
-            const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size)
-            g.addColorStop(0, `rgba(${ar}, ${ag}, ${ab}, ${alpha * 1.15})`)
-            g.addColorStop(0.45, `rgba(${ir}, ${ig}, ${ib}, ${alpha * 0.25})`)
-            g.addColorStop(1, `rgba(${ar}, ${ag}, ${ab}, 0)`)
-            ctx.fillStyle = g
-            ctx.beginPath()
-            ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2)
-            ctx.fill()
+            ctx.save()
+            ctx.globalAlpha = Math.min(0.72, alpha) * fade * opacityRef.current
+            ctx.drawImage(sprites.bokeh, p.x - p.size * 0.5, p.y - p.size * 0.5, p.size, p.size)
+            ctx.restore()
             break
           }
-
           case 'melancholic': {
             const dx = (p.vx / 480) * p.length
             const dy = (p.vy / 480) * p.length
-            ctx.strokeStyle = `rgba(${ir}, ${ig}, ${ib}, ${alpha})`
+            ctx.strokeStyle = `rgba(${ir}, ${ig}, ${ib}, ${Math.min(0.65, alpha)})`
             ctx.lineWidth = p.size
             ctx.beginPath()
             ctx.moveTo(p.x, p.y)
@@ -788,12 +654,11 @@ export function MoodAmbienceCanvas({
             ctx.stroke()
             break
           }
-
           case 'energetic': {
-            const len = p.length * (1 + energy * 0.65)
+            const len = p.length * (1 + energySmooth * 0.55)
             const dx = len * 0.92
             const dy = -len * 0.36
-            ctx.strokeStyle = `rgba(${ar}, ${ag}, ${ab}, ${alpha})`
+            ctx.strokeStyle = `rgba(${ar}, ${ag}, ${ab}, ${Math.min(0.78, alpha)})`
             ctx.lineWidth = p.size
             ctx.beginPath()
             ctx.moveTo(p.x, p.y)
@@ -801,55 +666,81 @@ export function MoodAmbienceCanvas({
             ctx.stroke()
             break
           }
-
           case 'happy': {
-            const twinkle = 0.72 + Math.sin(p.phase * 1.4) * 0.28
-            const r = p.size * twinkle
-            const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r)
-            g.addColorStop(0, `rgba(${ir}, ${ig}, ${ib}, ${alpha * 0.9})`)
-            g.addColorStop(0.35, `rgba(${ar}, ${ag}, ${ab}, ${alpha * 0.55})`)
-            g.addColorStop(1, `rgba(${ar}, ${ag}, ${ab}, 0)`)
-            ctx.fillStyle = g
-            ctx.beginPath()
-            ctx.arc(p.x, p.y, r, 0, Math.PI * 2)
-            ctx.fill()
+            const twinkle = 0.78 + Math.sin(p.phase * 1.4) * 0.22
+            const drawSize = p.size * twinkle
+            const stamp = i % 4 === 0 ? sprites.haloRing : sprites.goldDust
+            ctx.save()
+            ctx.globalAlpha = Math.min(0.72, alpha) * fade * opacityRef.current
+            ctx.drawImage(stamp, p.x - drawSize * 0.5, p.y - drawSize * 0.5, drawSize, drawSize)
+            ctx.restore()
             break
           }
-
           case 'dreamy': {
-            const isMistOrb = p.size > 16
-            if (isMistOrb) {
-              const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size)
-              g.addColorStop(0, `rgba(${ar}, ${ag}, ${ab}, ${alpha * 1.3})`)
-              g.addColorStop(1, `rgba(${ar}, ${ag}, ${ab}, 0)`)
-              ctx.fillStyle = g
-              ctx.beginPath()
-              ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2)
-              ctx.fill()
+            if (p.size > 24) {
+              ctx.save()
+              ctx.globalAlpha = Math.min(0.62, alpha) * fade * opacityRef.current
+              ctx.drawImage(sprites.mistOrb, p.x - p.size * 0.5, p.y - p.size * 0.5, p.size, p.size)
+              ctx.restore()
             } else {
+              dreamyStars.push(p)
               const twinkle = 0.5 + 0.5 * Math.sin(p.phase * 1.6)
-              ctx.fillStyle = `rgba(${ir}, ${ig}, ${ib}, ${alpha * twinkle})`
+              ctx.fillStyle = `rgba(${ir}, ${ig}, ${ib}, ${Math.min(0.82, alpha * twinkle)})`
               ctx.beginPath()
               ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2)
               ctx.fill()
             }
             break
           }
-
           case 'intense': {
-            const trail = p.length * (0.9 + energy * 0.8)
-            ctx.strokeStyle = `rgba(${ar}, ${ag}, ${ab}, ${alpha * 0.85})`
-            ctx.lineWidth = p.size * 0.65
-            ctx.beginPath()
-            ctx.moveTo(p.x, p.y)
-            ctx.lineTo(p.x - p.vx * 0.045, p.y + trail)
-            ctx.stroke()
-
-            ctx.fillStyle = `rgba(255, 224, 210, ${alpha * 0.9})`
-            ctx.beginPath()
-            ctx.arc(p.x, p.y, p.size * 0.45, 0, Math.PI * 2)
-            ctx.fill()
+            if (i % 6 === 0) {
+              // Foreground darker depth-of-field ash fleck
+              ctx.fillStyle = `rgba(92, 18, 24, ${Math.min(0.62, alpha)})`
+              ctx.beginPath()
+              ctx.arc(p.x, p.y, p.size * 0.65, 0, Math.PI * 2)
+              ctx.fill()
+            } else {
+              // Soft glowing crimson ember halo + warm ember core (no line trails)
+              const haloSize = p.size * (6.0 + energySmooth * 2.2)
+              ctx.save()
+              ctx.globalAlpha = Math.min(0.65, alpha * 0.8) * fade * opacityRef.current
+              ctx.drawImage(
+                sprites.bokeh,
+                p.x - haloSize * 0.5,
+                p.y - haloSize * 0.5,
+                haloSize,
+                haloSize
+              )
+              ctx.restore()
+              ctx.fillStyle = `rgba(255, 224, 210, ${Math.min(0.92, alpha * 0.9)})`
+              ctx.beginPath()
+              ctx.arc(p.x, p.y, Math.max(0.9, p.size * 0.55), 0, Math.PI * 2)
+              ctx.fill()
+            }
             break
+          }
+        }
+      }
+
+      // Faint constellation hairline links connecting nearby Dreamy star motes
+      if (activeEffect === 'cinema' && activeMood === 'dreamy' && dreamyStars.length > 1) {
+        const linkDist = isFloating ? 82 : 128
+        ctx.lineWidth = 0.8
+        for (let a = 0; a < dreamyStars.length; a++) {
+          const sa = dreamyStars[a]
+          if (!sa) continue
+          for (let b = a + 1; b < dreamyStars.length; b++) {
+            const sb = dreamyStars[b]
+            if (!sb) continue
+            const dist = Math.hypot(sa.x - sb.x, sa.y - sb.y)
+            if (dist < linkDist) {
+              const lineAlpha = (1 - dist / linkDist) * 0.2 * activeIntensity
+              ctx.strokeStyle = `rgba(${ir}, ${ig}, ${ib}, ${lineAlpha})`
+              ctx.beginPath()
+              ctx.moveTo(sa.x, sa.y)
+              ctx.lineTo(sb.x, sb.y)
+              ctx.stroke()
+            }
           }
         }
       }
@@ -859,6 +750,18 @@ export function MoodAmbienceCanvas({
         rafId = window.requestAnimationFrame(renderFrame)
       }
     }
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0]
+      if (!entry) return
+      resize(entry.contentRect.width, entry.contentRect.height)
+      particles = createParticlesForMood(activeMood, width, height, variant, activeEffect)
+      droplets = createGlassDroplets(width, height, variant === 'wallpaper' ? 16 : 11)
+      if (reducedMotion) {
+        renderFrame(performance.now())
+      }
+    })
+    observer.observe(canvas)
 
     rafId = window.requestAnimationFrame(renderFrame)
 
